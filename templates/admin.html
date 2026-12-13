@@ -1,0 +1,75 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="admin-head">
+  <div class="page-head">
+    <h1 class="page-title">全部内容</h1>
+    <p class="page-lead">登录邮箱 {{.UserEmail}}</p>
+  </div>
+  <a class="btn btn-primary" href="/admin/new">写文章</a>
+</div>
+<div class="stats">
+  <div class="stat stat-pub"><b>{{.StatPosts}}</b><span>已发布</span></div>
+  <div class="stat stat-draft"><b>{{.StatDrafts}}</b><span>草稿</span></div>
+  <div class="stat stat-page"><b>{{.StatPages}}</b><span>独立页面</span></div>
+</div>
+<form id="bulkForm" method="post" action="/admin/bulk">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+</form>
+<div class="card list-card" id="postList">
+  <div class="list-head">
+    {{if .Posts}}<label class="check sel-all"><input type="checkbox" id="selectAll" aria-label="全选"> <span id="selCount">共 {{len .Posts}} 项，按发布时间排列</span></label>
+    <span class="list-hint" id="selHint">勾选后可以批量移动、改状态、导出或删除</span>
+    {{else}}<span>共 0 项</span>{{end}}
+  </div>
+  {{range .Posts}}
+  <div class="p-item">
+    <input class="p-sel" type="checkbox" name="id" value="{{.ID}}" form="bulkForm" aria-label="选择《{{.Title}}》">
+    <div class="p-title">
+      <a href="/admin/edit/{{.ID}}">{{.Title}}</a>
+      <div class="p-meta">
+        {{if .Draft}}<span class="state state-draft">草稿</span>{{else if .IsPage}}<span class="state state-page">页面</span>{{else}}<span class="state state-pub">已发布</span>{{end}}
+        {{if .Private}}<span class="state state-private" title="只有登录后才能看到"><svg class="lock" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>非公开</span>{{end}}
+        {{if .CategoryName}}<span>{{.CategoryName}}</span>{{end}}
+        <span>发布 <time datetime="{{iso .CreatedAt}}">{{datetime .CreatedAt}}</time></span>
+        {{if .Edited}}<span>编辑 <time datetime="{{iso .EditedAt}}">{{datetime .EditedAt}}</time></span>{{else if .Draft}}<span>保存 <time datetime="{{iso .UpdatedAt}}">{{datetime .UpdatedAt}}</time></span>{{end}}
+      </div>
+    </div>
+    <div class="p-actions">
+      <a class="text-btn" href="/admin/edit/{{.ID}}">编辑</a>
+      <a class="text-btn" href="{{.URL}}" target="_blank">查看</a>
+      <form method="post" action="/admin/delete/{{.ID}}" data-confirm="把《{{.Title}}》移到回收站？{{if gt $.TrashDays 0}}{{$.TrashDays}} 天内{{else}}随时{{end}}可以在回收站恢复。" data-confirm-title="删除内容" data-confirm-ok="移到回收站">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="text-btn danger">删除</button>
+      </form>
+    </div>
+  </div>
+  {{else}}
+  <div class="empty"><p>还没有任何内容。</p><p><a class="btn btn-primary" href="/admin/new">写第一篇文章</a></p></div>
+  {{end}}
+</div>
+{{if .Posts}}
+<div class="bulk-bar" id="bulkBar" role="region" aria-label="批量操作">
+  <span class="bulk-count" id="bulkCount">批量操作</span>
+  <select name="category_id" form="bulkForm" id="bulkMove" aria-label="移动到分类">
+    <option value="">移动到…</option>
+    <option value="0">未分类</option>
+    {{range .Categories}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+  </select>
+  <select name="set" form="bulkForm" id="bulkSet" aria-label="修改状态">
+    <option value="">改为…</option>
+    <option value="publish">已发布</option>
+    <option value="draft">草稿</option>
+    <option value="public">公开</option>
+    <option value="private">非公开</option>
+  </select>
+  <button type="submit" form="bulkForm" name="action" value="apply" class="btn btn-secondary btn-sm" id="bulkApply">应用</button>
+  <span class="bulk-sep" aria-hidden="true"></span>
+  <button type="submit" form="bulkForm" formaction="/admin/export" formmethod="get" formtarget="_blank" class="text-btn" id="previewBtn" title="调整顺序、封面、目录后再下载">预览</button>
+  <button type="submit" form="bulkForm" formaction="/admin/export.pdf" formmethod="get" class="btn btn-secondary btn-sm" id="exportBtn">导出 PDF</button>
+  <button type="submit" form="bulkForm" name="action" value="trash" class="btn btn-danger-ghost btn-sm" id="bulkTrash">删除</button>
+  <button type="button" class="icon-btn bulk-close" id="bulkClear" aria-label="取消选择" title="取消选择" hidden>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+</div>
+{{end}}
+{{end}}

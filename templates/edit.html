@@ -1,0 +1,109 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+{{with .Form}}
+<form method="post" class="card editor-card ed" id="editor-form" action="{{if .ID}}/admin/edit/{{.ID}}{{else}}/admin/new{{end}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="ed-top">
+    <label class="sr-only" for="title">标题</label>
+    <input id="title" class="ed-title" name="title" value="{{.Title}}" placeholder="{{if .IsPage}}页面标题，例如：关于{{else}}文章标题{{end}}" required autocomplete="off">
+    <div class="ed-top-tools">
+      <label class="ed-pill ed-select" title="分类">
+        <span class="sr-only">分类</span>
+        <select id="category" name="category">
+          <option value="0">未分类</option>
+          {{$cur := .CategoryID}}{{range $.Categories}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+      </label>
+      <label class="ed-pill ed-tags" title="标签，用逗号分隔"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3.5 12.2V5a1.5 1.5 0 0 1 1.5-1.5h7.2l8.3 8.3a1.5 1.5 0 0 1 0 2.1l-7 7a1.5 1.5 0 0 1-2.1 0z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg><span class="sr-only">标签</span><input id="tags" name="tags" value="{{.Tags}}" placeholder="添加标签，用逗号分隔" autocomplete="off"></label>
+      <label class="ed-icon ed-lock" title="非公开：只有登录后才能看到"><input type="checkbox" name="private" {{if .Private}}checked{{end}}><span class="sr-only">非公开</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></label>
+      <span class="ed-count" id="edCount" title="字数">0 字</span>
+      <div class="ed-modes" id="edMode" role="radiogroup" aria-label="编辑方式">
+        <button type="button" role="radio" data-mode="wysiwyg" aria-checked="true" title="可视化编辑：所见即所得">可视化</button>
+        <button type="button" role="radio" data-mode="source" aria-checked="false" title="Markdown 源码：直接编辑原文，不渲染">Markdown</button>
+      </div>
+      <button type="button" class="ed-icon" id="edFull" title="全屏写作（Esc 退出）" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="ed-icon" id="edMore" title="更多设置" aria-expanded="false" aria-controls="edSettings"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg></button>
+    </div>
+  </div>
+  <div class="ed-settings" id="edSettings" hidden>
+    <div class="field"><label for="postLink">文章链接</label>
+      <input type="hidden" name="slug" value="{{.Slug}}">
+      {{if .ID}}<input id="postLink" value="{{or .Link .ViewURL}}" readonly>{{else}}<input id="postLink" value="保存后生成，形如 /post/12" readonly disabled>{{end}}
+    </div>
+    <div class="field"><label for="date">发布时间</label><input id="date" type="datetime-local" name="date" value="{{.Date}}"></div>
+    <div class="checks">
+      <input type="hidden" name="has_comments_field" value="1">
+      <label class="check"><input type="checkbox" name="comments_on" {{if not .CommentsOff}}checked{{end}}> 允许评论</label>
+      <label class="check"><input type="checkbox" name="is_page" {{if .IsPage}}checked{{end}}> 作为独立页面，显示在导航栏</label>
+      <a class="text-btn" href="/admin/categories">管理分类</a>
+    </div>
+  </div>
+  <div class="ed-toolbar" role="toolbar" aria-label="格式">
+    <label class="ed-btn upload-btn" title="上传并插入文件（也可以直接粘贴或拖进来）"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><input type="file" id="upload-input" multiple><span class="sr-only">上传文件</span></label>
+    <button type="button" class="ed-btn" data-cmd="library" title="从附件库插入" aria-label="从附件库插入" id="pickFiles"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="10" r="1.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 15.5l-5-5L6 19.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" class="ed-btn" data-cmd="link" title="链接 (Ctrl+K)" aria-label="链接 (Ctrl+K)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="ed-sep"></span>
+    <div class="ed-menu-wrap">
+      <button type="button" class="ed-btn" id="edHeading" title="标题" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 5v14M18 5v14M6 12h12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div class="ed-menu" id="edHeadingMenu" role="menu" hidden>
+        <button type="button" role="menuitem" data-block="p">正文</button>
+        <button type="button" role="menuitem" data-block="h1" class="m-h1">标题 1</button>
+        <button type="button" role="menuitem" data-block="h2" class="m-h2">标题 2</button>
+        <button type="button" role="menuitem" data-block="h3" class="m-h3">标题 3</button>
+        <button type="button" role="menuitem" data-block="h4" class="m-h4">标题 4</button>
+      </div>
+    </div>
+    <button type="button" class="ed-btn" data-cmd="undo" title="撤销 (Ctrl+Z)" aria-label="撤销 (Ctrl+Z)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button> <button type="button" class="ed-btn" data-cmd="redo" title="重做 (Ctrl+Y)" aria-label="重做 (Ctrl+Y)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="ed-sep"></span>
+    <button type="button" class="ed-btn" data-cmd="bold" title="粗体 (Ctrl+B)" aria-label="粗体 (Ctrl+B)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5h6a3.75 3.75 0 0 1 0 7.5H7zM7 12h7a3.75 3.75 0 0 1 0 7.5H7z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/></svg></button> <button type="button" class="ed-btn" data-cmd="italic" title="斜体 (Ctrl+I)" aria-label="斜体 (Ctrl+I)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M14 4.5h-4M14 19.5h-4M14 4.5l-4 15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" transform="translate(1 0)"/></svg></button> <button type="button" class="ed-btn" data-cmd="strike" title="删除线" aria-label="删除线"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h16M16.5 7.5c-.4-1.8-2.2-3-4.5-3-2.6 0-4.5 1.4-4.5 3.4 0 1.3.8 2.3 2.4 3M7.5 16.2c.5 2 2.3 3.3 4.7 3.3 2.7 0 4.6-1.4 4.6-3.5 0-.9-.3-1.6-.9-2.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button> <button type="button" class="ed-btn" data-cmd="code" title="行内代码 (Ctrl+E)" aria-label="行内代码 (Ctrl+E)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="ed-sep"></span>
+    <button type="button" class="ed-btn" data-cmd="ul" title="无序列表" aria-label="无序列表"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.6" cy="6.5" r="1.2" fill="currentColor"/><circle cx="4.6" cy="12" r="1.2" fill="currentColor"/><circle cx="4.6" cy="17.5" r="1.2" fill="currentColor"/></svg></button> <button type="button" class="ed-btn" data-cmd="task" title="待办列表" aria-label="待办列表"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 7l1.3 1.3 2.4-2.6M13 7h7.5M13 16h7.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><rect x="3.5" y="13" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button> <button type="button" class="ed-btn" data-cmd="ol" title="有序列表" aria-label="有序列表"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10 6.5h10M10 12h10M10 17.5h10M4 5.2l1.4-.9v4.4M3.8 14.3c.3-.9 1.9-1.2 2.3-.2.3.8-.8 1.6-2.4 3h2.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button> <button type="button" class="ed-btn" data-cmd="quote" title="引用" aria-label="引用"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 17.5c2.5-.5 3.8-2.4 3.8-5.2V7.5H4.5v5h4.3M14.2 17.5c2.5-.5 3.8-2.4 3.8-5.2V7.5h-4.3v5H18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="ed-sep"></span>
+    <button type="button" class="ed-btn" data-cmd="codeblock" title="代码块（输入 ``` 加回车也可以）" aria-label="代码块"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <label class="ed-lang" title="代码语言"><span class="sr-only">代码语言</span><select id="edLang"><option value="">纯文本</option><option value="go">Go</option><option value="js">JavaScript</option><option value="ts">TypeScript</option><option value="python">Python</option><option value="bash">Shell</option><option value="powershell">PowerShell</option><option value="bat">CMD</option><option value="json">JSON</option><option value="yaml">YAML</option><option value="toml">TOML</option><option value="ini">INI</option><option value="html">HTML</option><option value="css">CSS</option><option value="sql">SQL</option><option value="java">Java</option><option value="c">C</option><option value="cpp">C++</option><option value="csharp">C#</option><option value="rust">Rust</option><option value="php">PHP</option><option value="kotlin">Kotlin</option><option value="swift">Swift</option><option value="dockerfile">Dockerfile</option><option value="nginx">Nginx</option><option value="xml">XML</option><option value="markdown">Markdown</option><option value="diff">Diff</option></select></label>
+    <button type="button" class="ed-btn" data-cmd="hr" title="分割线" aria-label="分割线"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/></svg></button> <button type="button" class="ed-btn" data-cmd="table" title="表格" aria-label="表格"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10M15 9.5v10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="spacer"></span>
+    <span id="upload-status" class="editor-status" role="status"></span>
+  </div>
+  <div class="ed-surface">
+    <div id="wysiwyg" class="prose ed-wysiwyg" contenteditable="true" role="textbox" aria-multiline="true" aria-label="正文" spellcheck="false" hidden data-placeholder="开始写作…图片和任何文件都可以直接粘贴或拖进来。输入 # 加空格就是标题，- 加空格就是列表。">{{.ContentHTML}}</div>
+    <label class="sr-only" for="content">正文（Markdown）</label>
+    <textarea name="content" id="content" rows="22" spellcheck="false" placeholder="用 Markdown 写作。图片和任何文件都可以直接粘贴或拖进来。">{{.Content}}</textarea>
+  </div>
+  <div class="ed-foot">
+    <label class="check"><input type="checkbox" name="draft" {{if .Draft}}checked{{end}}> 存为草稿，不公开</label>
+    <span class="spacer"></span>
+    {{if .ID}}<a class="btn btn-secondary btn-sm" href="{{.ViewURL}}" target="_blank">查看页面</a>{{end}}
+    <button type="submit" class="btn btn-primary">保存<kbd>Ctrl S</kbd></button>
+  </div>
+</form>
+<script src="/static/editor.js?v={{$.AssetVer}}" defer></script>
+{{if .ID}}
+<div class="card danger-row">
+  <p class="hint">删除后无法恢复，上传的图片会保留。</p>
+  <form method="post" action="/admin/delete/{{.ID}}" data-confirm="把这篇内容移到回收站？{{if gt $.TrashDays 0}}{{$.TrashDays}} 天内{{else}}随时{{end}}可以在回收站恢复。" data-confirm-title="删除内容" data-confirm-ok="移到回收站">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <button type="submit" class="btn btn-danger-ghost btn-sm">删除这篇</button>
+  </form>
+</div>
+{{end}}
+{{end}}
+<div class="card">
+  <details class="cheatsheet">
+    <summary>Markdown 写法速查（源码模式或直接在可视化模式里输入）</summary>
+    <pre># 一级标题   ## 二级标题
+**粗体**  *斜体*  ~~删除线~~  `行内代码`
+[链接文字](https://example.com)   ![图片说明](/uploads/xxx.png)
+- 无序列表        1. 有序列表        - [ ] 待办 / - [x] 已完成
+> 引用
+```go
+代码块
+```
+| 表头 | 表头 |
+| ---- | :--: |
+| 内容 | 居中 |
+---  分割线</pre>
+  </details>
+</div>
+{{end}}

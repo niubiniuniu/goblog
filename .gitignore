@@ -1,0 +1,7 @@
+/data/
+/dist/
+/goblog
+*.tmp
+# 配置文件里有 SMTP 密码，不要提交到 GitHub
+goblog.conf
+secret.key

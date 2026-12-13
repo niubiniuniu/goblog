@@ -1,0 +1,113 @@
+name: 编译
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 编译 linux-${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            goarch: amd64
+          - name: arm64
+            goarch: arm64
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: go.mod
+
+      - name: 下载依赖（纯 Go 的 SQLite 驱动）
+        run: |
+          if [ ! -f go.sum ]; then
+            go get modernc.org/sqlite@v1.50.1
+            go mod tidy
+          fi
+          go mod download
+
+      - name: 测试
+        if: matrix.goarch == 'amd64'
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: 静态编译（CGO_ENABLED=0，可直接在 Alpine/musl 上运行）
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then VERSION="dev-${GITHUB_SHA::7}"; fi
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/goblog .
+          file dist/goblog
+          cd dist
+          tar -czf goblog-linux-${{ matrix.name }}.tar.gz goblog
+          sha256sum goblog-linux-${{ matrix.name }}.tar.gz > goblog-linux-${{ matrix.name }}.tar.gz.sha256
+
+      - name: 准备 arm64 模拟环境
+        if: matrix.goarch == 'arm64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: 在 Alpine 容器里试运行（生成配置、start、status、备份、恢复、stop）
+        run: |
+          docker run --rm --platform linux/${{ matrix.goarch }} -v "$PWD/dist:/app" alpine:latest sh -ec '
+            cd /tmp && cp /app/goblog . && ./goblog version
+            ./goblog init
+            sed -i -e "s/^password =.*/password = test/" -e "s/^port = 8080/port = 18080/" goblog.conf
+            ./goblog start
+            ./goblog status
+            wget -qO- http://127.0.0.1:18080/healthz && echo
+            wget -qO- http://127.0.0.1:18080/login | grep -q "发送验证码"
+            ./goblog backup /tmp/backup.db
+            ./goblog backup /tmp/full.tar.gz
+            ./goblog restore /tmp/full.tar.gz -y
+            wget -qO- http://127.0.0.1:18080/healthz && echo
+            ./goblog restart
+            ./goblog stop
+            ./goblog status || echo "已停止（符合预期）"
+          '
+
+      - name: 上传编译产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: goblog-linux-${{ matrix.name }}
+          path: |
+            dist/goblog-linux-${{ matrix.name }}.tar.gz
+            dist/goblog-linux-${{ matrix.name }}.tar.gz.sha256
+
+  release:
+    name: 发布 Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载编译产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

@@ -1,0 +1,108 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="admin-head">
+  <div class="page-head">
+    <h1 class="page-title">回收站</h1>
+    <p class="page-lead">{{if gt .TrashDays 0}}删除的文章和附件会在这里保留 {{.TrashDays}} 天，之后自动彻底删除。{{else}}删除的文章和附件会一直保留在这里，直到你彻底删除。{{end}}</p>
+  </div>
+  {{if or .TrashPosts .TrashFiles}}
+  <form method="post" action="/admin/trash/empty" data-confirm="彻底删除回收站里的 {{.TrashPosts}} 篇文章和 {{.TrashFiles}} 个附件？彻底删除后无法恢复。" data-confirm-title="清空回收站" data-confirm-ok="清空回收站" data-danger>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="btn btn-danger-ghost">清空回收站</button>
+  </form>
+  {{end}}
+</div>
+
+{{if or .TrashPosts .TrashFiles}}
+<nav class="chips" aria-label="按类型筛选">
+  <a class="chip{{if eq .TrashKind ""}} is-active{{end}}" href="/admin/trash">全部<span>{{add .TrashPosts .TrashFiles}}</span></a>
+  <a class="chip{{if eq .TrashKind "post"}} is-active{{end}}" href="/admin/trash?type=post">文章<span>{{.TrashPosts}}</span></a>
+  <a class="chip{{if eq .TrashKind "file"}} is-active{{end}}" href="/admin/trash?type=file">附件<span>{{.TrashFiles}}</span></a>
+</nav>
+{{end}}
+
+<form id="trashBulk" method="post" action="/admin/trash/bulk">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="/admin/trash{{if .TrashKind}}?type={{.TrashKind}}{{end}}">
+</form>
+<div class="card list-card" id="trashList">
+  {{if .TrashItems}}
+  <div class="list-head">
+    <label class="check sel-all"><input type="checkbox" id="trashAll" aria-label="全选"> <span id="trashSelCount">共 {{len .TrashItems}} 项，最近删除的在前</span></label>
+  </div>
+  {{end}}
+  {{range .TrashItems}}
+  <div class="p-item t-item">
+    <input class="p-sel t-sel" type="checkbox" name="key" value="{{.Key}}" form="trashBulk" aria-label="选择">
+    {{if eq .Kind "post"}}
+    <span class="f-thumb t-doc" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z M14 3.5V8h4 M8.5 12h7 M8.5 15.5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg></span>
+    {{with .Post}}
+    <div class="p-title">
+      <span class="t-name">{{.Title}}</span>
+      <div class="p-meta">
+        {{if .Draft}}<span class="state state-draft">草稿</span>{{else if .IsPage}}<span class="state state-page">页面</span>{{else}}<span class="state state-pub">文章</span>{{end}}
+        {{if .CategoryName}}<span>{{.CategoryName}}</span>{{end}}
+        <span>发布 {{datetime .CreatedAt}}</span>
+    {{end}}
+        <span>删除于 <time datetime="{{iso .DeletedAt}}">{{datetime .DeletedAt}}</time></span>
+        {{template "trashleft" .}}
+      </div>
+    </div>
+    <div class="p-actions">
+      <form method="post" action="/admin/trash/posts/{{.Post.ID}}/restore">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="type" value="{{$.TrashKind}}">
+        <button type="submit" class="text-btn">恢复</button>
+      </form>
+      <form method="post" action="/admin/trash/posts/{{.Post.ID}}/delete" data-confirm="彻底删除《{{.Post.Title}}》？彻底删除后无法恢复。" data-confirm-title="彻底删除" data-confirm-ok="彻底删除" data-danger>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="type" value="{{$.TrashKind}}">
+        <button type="submit" class="text-btn danger">彻底删除</button>
+      </form>
+    </div>
+    {{else}}
+    {{with .File}}
+    <span class="f-thumb" aria-hidden="true">{{safeSVG .Icon}}</span>
+    <div class="p-title">
+      <span class="t-name">{{.Name}}</span>
+      <div class="p-meta">
+        <span class="f-kind">{{.KindName}}</span>
+        <span>{{.SizeText}}</span>
+    {{end}}
+        <span>删除于 <time datetime="{{iso .DeletedAt}}">{{datetime .DeletedAt}}</time></span>
+        {{template "trashleft" .}}
+        {{if .File.Refs}}<span class="state state-draft" title="恢复后这些文章里的链接会重新可用">{{.File.Refs}} 篇文章引用了它</span>{{end}}
+      </div>
+    </div>
+    <div class="p-actions">
+      <form method="post" action="/admin/trash/files/{{.File.ID}}/restore">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="type" value="{{$.TrashKind}}">
+        <button type="submit" class="text-btn">恢复</button>
+      </form>
+      <form method="post" action="/admin/trash/files/{{.File.ID}}/delete" data-confirm="彻底删除“{{.File.Name}}”？{{if .File.Refs}}有 {{.File.Refs}} 篇文章引用了它，彻底删除后这些链接就再也打不开了。{{end}}彻底删除后无法恢复。" data-confirm-title="彻底删除" data-confirm-ok="彻底删除" data-danger>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="type" value="{{$.TrashKind}}">
+        <button type="submit" class="text-btn danger">彻底删除</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
+  {{else}}
+  <div class="empty">
+    {{if or $.TrashPosts $.TrashFiles}}<p>这一类里没有内容。</p>
+    {{else}}<p>回收站是空的。</p><p class="hint">删除的文章和附件会先放到这里，{{if gt $.TrashDays 0}}{{$.TrashDays}} 天内{{else}}随时{{end}}都可以恢复。</p>{{end}}
+  </div>
+  {{end}}
+</div>
+{{if .TrashItems}}
+<div class="bulk-bar" id="trashBar" role="region" aria-label="批量操作">
+  <span class="bulk-count">批量操作</span>
+  <button type="submit" form="trashBulk" name="action" value="restore" class="btn btn-secondary btn-sm">恢复</button>
+  <button type="submit" form="trashBulk" name="action" value="purge" class="btn btn-danger-ghost btn-sm">彻底删除</button>
+  <button type="button" class="icon-btn bulk-close" aria-label="取消选择" title="取消选择" hidden>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+</div>
+{{end}}
+<p class="hint devices-hint">命令行也可以管理回收站：<code>goblog trash</code> 查看，<code>goblog trash restore p12 f5</code> 恢复，<code>goblog trash empty</code> 清空。</p>
+{{end}}
+
+{{define "trashleft"}}{{if ge .DaysLeft 0}}<span class="t-left{{if le .DaysLeft 3}} is-soon{{end}}">{{if eq .DaysLeft 0}}今天将自动清除{{else}}{{.DaysLeft}} 天后自动清除{{end}}</span>{{end}}{{end}}

@@ -1,0 +1,127 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="page-head"><h1 class="page-title">站点设置</h1></div>
+
+<div class="card settings-card">
+  <h2 class="block-title">头像</h2>
+  <div class="avatar-row">
+    {{template "logo-lg" .Site}}
+    <div class="avatar-actions">
+      <form method="post" action="/admin/avatar" enctype="multipart/form-data" id="avatarForm">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="btn btn-secondary btn-sm upload-btn">{{if .Site.Avatar}}更换头像{{else}}上传头像{{end}}<input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" id="avatarInput"></label>
+        <noscript><button type="submit" class="btn btn-primary btn-sm">上传</button></noscript>
+      </form>
+      {{if .Site.Avatar}}
+      <form method="post" action="/admin/avatar/remove" data-confirm="改回用站名首字做头像？" data-confirm-title="恢复默认头像" data-confirm-ok="恢复默认">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button type="submit" class="text-btn">恢复默认</button>
+      </form>
+      {{end}}
+    </div>
+  </div>
+  <p class="hint">显示在左上角和浏览器标签页上。建议用正方形图片，JPG、PNG、GIF、WebP 都可以。没有上传时显示站名的第一个字。</p>
+</div>
+
+<form method="post" action="/admin/settings" class="card settings-card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <h2 class="block-title">站点信息</h2>
+  <div class="field"><label for="s-title">站点名称</label><input id="s-title" name="title" value="{{.Site.Title}}" required>
+    <p class="hint">和下面的一句话介绍一起显示在页面左上角。</p></div>
+  <div class="field"><label for="s-sub">一句话介绍</label><input id="s-sub" name="subtitle" value="{{.Site.Subtitle}}" maxlength="60"></div>
+  <div class="field"><label for="s-author">作者</label><input id="s-author" name="author" value="{{.Site.Author}}"></div>
+  <div class="field"><label for="s-url">站点地址</label><input id="s-url" name="base_url" value="{{.Site.BaseURL}}" placeholder="https://blog.example.com">
+    <p class="hint">用于 RSS 和 Sitemap 里的链接，留空则自动识别。</p></div>
+  <div class="field"><label for="s-footer">页脚文字</label><input id="s-footer" name="footer" value="{{.Site.Footer}}">
+    <p class="hint">留空显示“© 年份 作者”。</p></div>
+  <div class="field"><label for="s-per">每页文章数</label><input id="s-per" type="number" name="posts_per_page" min="1" max="100" value="{{.Site.PostsPerPage}}"></div>
+  <button type="submit" class="btn btn-primary">保存设置</button>
+</form>
+
+<form method="post" action="/admin/settings/comments" class="card settings-card" id="commentSettings">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <h2 class="block-title">评论</h2>
+  <p class="hint">访客不用登录就能评论（填昵称即可）。单篇文章可以在编辑页取消勾选“允许评论”。</p>
+  <div class="radio-list" role="radiogroup" aria-label="评论方式">
+    <label class="radio-card"><input type="radio" name="comment_mode" value="review"{{if eq .Site.CommentMode "review"}} checked{{end}}><span><b>审核后显示</b><small>推荐。新评论先进“写作台 → 评论”，通过后才公开。</small></span></label>
+    <label class="radio-card"><input type="radio" name="comment_mode" value="open"{{if eq .Site.CommentMode "open"}} checked{{end}}><span><b>直接显示</b><small>提交后立即显示；带 3 个以上链接的评论仍需审核。</small></span></label>
+    <label class="radio-card"><input type="radio" name="comment_mode" value="off"{{if eq .Site.CommentMode "off"}} checked{{end}}><span><b>关闭评论</b><small>所有文章都不显示评论框，已有的评论保留。</small></span></label>
+  </div>
+  <label class="check notify-check"><input type="checkbox" name="comment_notify"{{if .Site.CommentNotify}} checked{{end}}> 有新评论时发邮件通知我（发到配置文件里的第一个登录邮箱）</label>
+  <div class="code-actions"><button type="submit" class="btn btn-primary btn-sm">保存</button></div>
+</form>
+
+<form method="post" action="/admin/settings/code" class="card settings-card" id="customCode">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <h2 class="block-title">自定义代码</h2>
+  <p class="hint">加到前台所有页面的 CSS 和 JavaScript，可选。写作台和登录页不会加载，写错了也不影响后台，随时可以回来改。</p>
+  <div class="code-panel">
+    <div class="code-head">
+      <label class="code-title" for="customCSS">自定义样式</label>
+      <p class="code-desc">向前台页面注入 CSS，用于调整显示效果，例如 <code>.post-title { color: #c2410c; }</code>。可以用 <code>@import</code> 引入网络字体。</p>
+    </div>
+    <textarea id="customCSS" name="custom_css" class="code-input" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" data-code placeholder="自定义 CSS 代码">{{.Custom.RawCSS}}</textarea>
+  </div>
+  <div class="code-panel">
+    <div class="code-head">
+      <label class="code-title" for="customJS">自定义脚本</label>
+      <p class="code-desc">向前台页面注入 JavaScript，请只使用可信的代码。可以直接粘贴统计平台给的 <code>&lt;script src="…"&gt;&lt;/script&gt;</code> 片段（如百度统计、Google Analytics、Umami），外部脚本的域名会自动放行。</p>
+    </div>
+    <textarea id="customJS" name="custom_js" class="code-input" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" data-code placeholder="自定义 JavaScript 代码">{{.Custom.RawJS}}</textarea>
+  </div>
+  {{with .Custom}}{{if or .Notes .Origins}}<ul class="code-notes">
+    {{range .Notes}}<li class="is-warn">{{.}}</li>{{end}}
+    {{if .Origins}}<li>已放行的外部脚本来源：{{range $i, $o := .Origins}}{{if $i}}、{{end}}<code>{{$o}}</code>{{end}}</li>{{end}}
+  </ul>{{end}}{{end}}
+  <div class="code-actions">
+    <a class="text-btn" href="/" target="_blank">打开首页看效果</a>
+    <button type="submit" class="btn btn-primary btn-sm">保存</button>
+  </div>
+</form>
+
+<div class="card settings-card" id="backupCard">
+  <h2 class="block-title">备份与恢复</h2>
+  <p class="hint">完整备份包含数据库、所有附件和头像；只备份数据库的文件小得多，适合经常备份。</p>
+  <div class="backup-actions">
+    <form method="post" action="/admin/backup" data-nobusy>
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="files" value="1">
+      <button type="submit" class="btn btn-secondary btn-sm">下载完整备份</button>
+    </form>
+    <form method="post" action="/admin/backup" data-nobusy>
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="files" value="0">
+      <button type="submit" class="btn btn-secondary btn-sm">只备份数据库</button>
+    </form>
+  </div>
+
+  <h3 class="sub-title">从备份恢复</h3>
+  <p class="hint">选择之前下载的备份（.tar.gz）或数据库文件（.db）。恢复会用备份里的文章、分类、附件记录和站点设置<b>替换</b>现在的内容；现有的附件文件不会删除，当前登录也不受影响。恢复前会自动把现在的数据库另存到数据目录的 backups 文件夹。</p>
+  <form id="restoreForm" class="restore-form" method="post" action="/admin/restore" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="file-pick">
+      <input type="file" name="backup" id="restoreFile" accept=".gz,.tgz,.db,.sqlite,application/gzip,application/x-gzip" required>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span id="restoreName">选择备份文件</span>
+    </label>
+    <button type="submit" class="btn btn-danger btn-sm" id="restoreBtn">从备份恢复</button>
+  </form>
+  <div class="restore-progress" id="restoreProgress" hidden>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="恢复进度"><span></span></div>
+    <p class="restore-status" id="restoreStatus" aria-live="polite"></p>
+  </div>
+</div>
+
+<div class="card settings-card">
+  <h2 class="block-title">账户</h2>
+  <div class="account-row">
+    <span class="avatar" aria-hidden="true">{{logo .UserEmail}}</span>
+    <div>
+      <p class="account-label">当前登录</p>
+      <p class="account-email">{{.UserEmail}}</p>
+    </div>
+  </div>
+  <p class="hint">能登录的邮箱和发信服务器在服务器上的配置文件 goblog.conf 里修改。邮箱从白名单删掉后，它的登录会立即失效。</p>
+  <a class="btn btn-secondary btn-sm" href="/admin/devices">管理登录设备</a>
+</div>
+<p class="version">GoBlog {{.Version}}，数据库 SQLite</p>
+{{end}}

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.DocTitle}}</title>
+<link rel="icon" href="{{favicon .Site.Title}}">
+<link rel="stylesheet" href="/static/style.css?v={{.AssetVer}}">
+<link rel="stylesheet" href="/static/export.css?v={{.AssetVer}}">
+<script src="/static/export.js?v={{.AssetVer}}" defer></script>
+</head>
+<body class="export">
+<header class="x-bar">
+  <div class="x-bar-in">
+    <a class="btn btn-secondary btn-sm" href="/admin">返回后台</a>
+    <div class="x-info">
+      <b>导出 PDF</b>
+      <span>{{if .Single}}《{{(index .Posts 0).Title}}》{{else}}{{len .Posts}} 篇{{end}}，约 {{num .Words}} 字</span>
+    </div>
+    <form class="x-opts" method="get" action="/admin/export" id="exportOpts">
+      <input type="hidden" name="ids" value="{{.IDs}}">
+      {{if not .Single}}
+      <label class="x-opt"><span>顺序</span>
+        <select name="order">
+          <option value="old"{{if eq .Order "old"}} selected{{end}}>从早到晚</option>
+          <option value="new"{{if eq .Order "new"}} selected{{end}}>从新到旧</option>
+        </select>
+      </label>
+      {{end}}
+      <input type="hidden" name="cover" value="0"><label class="check x-opt"><input type="checkbox" name="cover" value="1"{{if .Cover}} checked{{end}}> 封面</label>
+      {{if not .Single}}<input type="hidden" name="toc" value="0"><label class="check x-opt"><input type="checkbox" name="toc" value="1"{{if .TOC}} checked{{end}}> 目录</label>{{end}}
+      <noscript><button type="submit" class="btn btn-secondary btn-sm">应用</button></noscript>
+    </form>
+    <button type="button" class="btn btn-secondary" id="printBtn" title="用浏览器的打印功能输出">打印</button>
+    <a class="btn btn-primary" id="downloadBtn" href="{{.PDFURL}}">下载 PDF</a>
+  </div>
+  <p class="x-hint" id="printHint">点<b>下载 PDF</b>直接得到文件“{{.DocTitle}}.pdf”（目录带页码，侧边有书签）。下面是网页预览，排版和 PDF 基本一致；也可以点“打印”用浏览器输出。</p>
+  {{if .Missing}}<p class="x-hint x-warn">有 {{.Missing}} 篇已被删除，没有包含在内。</p>{{end}}
+</header>
+
+<main class="x-doc">
+  {{if .Cover}}
+  <section class="sheet cover">
+    <div class="cover-top">
+      {{if .Site.Avatar}}<img class="cover-logo" src="{{.Site.Avatar}}" alt="">{{else}}<span class="cover-logo cover-mark">{{logo .Site.Title}}</span>{{end}}
+      <span class="cover-site">{{.Site.Title}}</span>
+    </div>
+    <div class="cover-main">
+      {{if .Single}}
+      <h1 class="cover-title">{{(index .Posts 0).Title}}</h1>
+      {{with (index .Posts 0).CategoryName}}<p class="cover-sub">{{.}}</p>{{end}}
+      {{else}}
+      <h1 class="cover-title">{{.Site.Title}}</h1>
+      <p class="cover-sub">文章合集</p>
+      {{end}}
+      <dl class="cover-facts">
+        {{if not .Single}}<div><dt>篇数</dt><dd>{{len .Posts}} 篇</dd></div>{{end}}
+        <div><dt>字数</dt><dd>约 {{num .Words}} 字</dd></div>
+        <div><dt>{{if .Single}}发布{{else}}时间{{end}}</dt><dd>{{if sameDay .FirstDate .LastDate}}{{cndate .FirstDate}}{{else}}{{cndate .FirstDate}} 至 {{cndate .LastDate}}{{end}}</dd></div>
+      </dl>
+    </div>
+    <div class="cover-foot">
+      {{with .Site.Author}}<span>{{.}}</span>{{end}}
+      <span>导出于 {{cndate .Exported}}</span>
+      {{with .Site.BaseURL}}<span>{{.}}</span>{{end}}
+    </div>
+  </section>
+  {{end}}
+
+  {{if .TOC}}
+  <nav class="sheet toc" aria-label="目录">
+    <h2 class="toc-title">目录</h2>
+    <ol class="toc-list">
+      {{range .Posts}}
+      <li><a href="#p-{{.ID}}"><span class="toc-num">{{.Num}}</span><span class="toc-name">{{.Title}}</span><span class="toc-dots" aria-hidden="true"></span><time datetime="{{iso .CreatedAt}}">{{date .CreatedAt}}</time></a></li>
+      {{end}}
+    </ol>
+  </nav>
+  {{end}}
+
+  {{range .Posts}}
+  <article class="sheet x-post" id="p-{{.ID}}">
+    <header class="x-head">
+      {{if not $.Single}}<span class="x-num">第 {{.Num}} 篇</span>{{end}}
+      <h1 class="x-title">{{.Title}}</h1>
+      <p class="x-meta">
+        <span>发布于 <time datetime="{{iso .CreatedAt}}">{{cndatetime .CreatedAt}}</time></span>
+        {{if .Edited}}<span>编辑于 <time datetime="{{iso .EditedAt}}">{{cndatetime .EditedAt}}</time></span>{{end}}
+        {{with .CategoryName}}<span>{{.}}</span>{{end}}
+        {{range .Tags}}<span>#{{.}}</span>{{end}}
+        {{if .Draft}}<span class="x-draft">草稿</span>{{end}}
+      </p>
+    </header>
+    <div class="prose">{{.HTML}}</div>
+  </article>
+  {{end}}
+</main>
+</body>
+</html>

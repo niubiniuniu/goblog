@@ -1,0 +1,40 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="page-head">
+  <h1 class="page-title">分类</h1>
+  <p class="page-lead">分类名称不能重复（英文不区分大小写）。删除分类不会删除文章，文章会变成未分类。</p>
+</div>
+
+<form method="post" action="/admin/categories" class="card new-cat">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label class="sr-only" for="newCat">新分类名称</label>
+  <input id="newCat" name="name" maxlength="30" required placeholder="新分类名称，例如：读书笔记" value="{{if not .EditCatID}}{{.EditCatName}}{{end}}">
+  <button type="submit" class="btn btn-primary">新建分类</button>
+</form>
+
+<div class="card list-card">
+  <div class="list-head"><span>共 {{len .Categories}} 个分类</span></div>
+  {{range .Categories}}
+  <div class="p-item cat-item">
+    <form method="post" action="/admin/categories/{{.ID}}/rename" class="cat-rename">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <label class="sr-only" for="cat-{{.ID}}">分类名称</label>
+      <input id="cat-{{.ID}}" name="name" maxlength="30" required value="{{if eq $.EditCatID .ID}}{{$.EditCatName}}{{else}}{{.Name}}{{end}}" data-original="{{.Name}}"{{if eq $.EditCatID .ID}} autofocus{{end}}>
+      <button type="submit" class="btn btn-secondary btn-sm cat-save">改名</button>
+    </form>
+    <div class="p-meta cat-count">
+      <a href="{{catURL .ID}}" target="_blank">已发布 {{.Published}} 篇</a>{{if ne .Total .Published}}<span>共 {{.Total}} 篇</span>{{end}}
+    </div>
+    <div class="p-actions">
+      <a class="text-btn" href="/admin/new?category={{.ID}}">写文章</a>
+      <form method="post" action="/admin/categories/{{.ID}}/delete" data-confirm="删除分类“{{.Name}}”？{{if .Total}}其中的 {{.Total}} 篇文章不会被删除，会变成未分类。{{end}}" data-confirm-title="删除分类" data-confirm-ok="删除分类" data-danger>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="text-btn danger">删除</button>
+      </form>
+    </div>
+  </div>
+  {{else}}
+  <div class="empty"><p>还没有分类，在上面输入名称新建一个。</p></div>
+  {{end}}
+</div>
+{{end}}

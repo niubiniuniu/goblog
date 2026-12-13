@@ -1,0 +1,103 @@
+{{define "content"}}
+{{with .Post}}
+<article class="card article">
+  <h1 class="article-title">{{.Title}}</h1>
+  {{if not .IsPage}}
+  <div class="article-meta">
+    <span class="meta-pill" title="发布时间"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M4 10h16M9 3v4M15 3v4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>发布于 <time datetime="{{iso .CreatedAt}}">{{cndatetime .CreatedAt}}</time></span>
+    {{if .Edited}}<span class="meta-pill meta-edited" title="发布后最后一次修改的时间"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></svg>编辑于 <time datetime="{{iso .EditedAt}}">{{cndatetime .EditedAt}}</time></span>{{end}}
+    {{if .CategoryName}}<a class="meta-pill meta-cat" href="{{catURL .CategoryID}}"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>{{.CategoryName}}</a>{{end}}
+    <span class="meta-pill">约 {{num .Words}} 字</span>
+    <span class="meta-pill">阅读约 {{.Minutes}} 分钟</span>
+    {{if .Draft}}<span class="meta-pill badge-draft">草稿，仅自己可见</span>{{end}}
+    {{if .Private}}<span class="meta-pill badge-private" title="访客看不到这篇文章"><svg class="lock" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>非公开，仅登录后可见</span>{{end}}
+  </div>
+  {{else}}<div class="article-meta"></div>{{end}}
+  <div class="prose">{{.HTML}}</div>
+  {{if or .Tags $.LoggedIn}}
+  <div class="article-foot">
+    {{template "tags" .Tags}}
+    {{if $.LoggedIn}}<span class="foot-actions"><a class="btn btn-secondary btn-sm" href="/admin/edit/{{.ID}}">编辑</a></span>{{end}}
+  </div>
+  {{end}}
+</article>
+{{end}}
+{{if or .Older .Newer}}
+<nav class="sibling" aria-label="相邻文章">
+  {{with .Older}}<a class="sibling-card" href="{{.URL}}" rel="prev"><span>上一篇</span><b>{{.Title}}</b></a>{{end}}
+  {{with .Newer}}<a class="sibling-card sibling-next" href="{{.URL}}" rel="next"><span>下一篇</span><b>{{.Title}}</b></a>{{end}}
+</nav>
+{{end}}
+{{if and .Post (not .HideComments)}}
+<section class="card comments" id="comments" aria-labelledby="commentsTitle">
+  <h2 class="comments-title" id="commentsTitle">评论{{if .CommentTotal}}<span>{{.CommentTotal}}</span>{{end}}</h2>
+  {{with .CommentNotice}}<p class="alert alert-ok" role="status">{{.}}</p>{{end}}
+  {{if .Comments}}
+  <ol class="c-list">
+    {{range .Comments}}
+    <li class="c-thread">
+      {{template "comment" (withc $ .)}}
+      {{if .Replies}}<ol class="c-replies">{{range .Replies}}<li>{{template "comment" (withc $ .)}}</li>{{end}}</ol>{{end}}
+    </li>
+    {{end}}
+  </ol>
+  {{else if .CommentsOpen}}<p class="c-empty">还没有评论，来写第一条吧。</p>{{end}}
+
+  {{if .CommentsOpen}}
+  {{with .CommentForm}}
+  <form class="c-form" id="comment-form" method="post" action="/comments">
+    <input type="hidden" name="post_id" value="{{$.Post.ID}}">
+    <input type="hidden" name="ts" value="{{$.CommentTS}}">
+    <input type="hidden" name="tok" value="{{$.CommentToken}}">
+    <input type="hidden" name="parent_id" value="{{if .ParentID}}{{.ParentID}}{{end}}" id="cParent">
+    <div class="c-replying" id="cReplying"{{if not .ParentID}} hidden{{end}}>
+      <span>回复 <b id="cReplyName">{{.ReplyName}}</b></span>
+      <a class="text-btn" href="{{$.Post.URL}}#comment-form" id="cCancel">取消回复</a>
+    </div>
+    {{with .Error}}<p class="alert alert-err" role="alert">{{.}}</p>{{end}}
+    {{if $.LoggedIn}}
+    <p class="c-as">以博主身份“{{$.Site.Author}}”发表，直接显示。</p>
+    {{else}}
+    <div class="c-fields">
+      <label class="field"><span class="field-label">昵称 <em>必填</em></span><input type="text" name="name" value="{{.Name}}" required maxlength="30" autocomplete="nickname" id="cName"></label>
+      <label class="field"><span class="field-label">邮箱 <em>不会公开，可不填</em></span><input type="email" name="email" value="{{.Email}}" maxlength="100" autocomplete="email" id="cEmail"></label>
+      <label class="field"><span class="field-label">网址 <em>可不填</em></span><input type="text" name="url" value="{{.URL}}" maxlength="200" autocomplete="url" inputmode="url" placeholder="https://" id="cURL"></label>
+    </div>
+    {{end}}
+    <div class="hp" aria-hidden="true"><label>不要填写这一项<input type="text" name="homepage" tabindex="-1" autocomplete="off"></label></div>
+    <label class="sr-only" for="cContent">评论内容</label>
+    <textarea name="content" id="cContent" rows="4" required maxlength="2000" placeholder="写下你的想法…">{{.Content}}</textarea>
+    <div class="c-form-foot">
+      <span class="c-hint">{{if and (not $.LoggedIn) (eq $.Site.CommentMode "review")}}评论经博主审核后显示。{{end}}支持换行，网址会自动变成链接。</span>
+      <span class="c-count" id="cCount" aria-live="polite"></span>
+      <button type="submit" class="btn btn-primary btn-sm">发表评论</button>
+    </div>
+  </form>
+  {{end}}
+  {{else}}<p class="c-closed">评论已关闭。</p>{{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "comment"}}{{$c := .C}}{{$d := .D}}
+<article class="c-item{{if $c.IsAdmin}} is-admin{{end}}{{if eq $c.Status 0}} is-pending{{end}}" id="comment-{{$c.ID}}">
+  {{if and $c.IsAdmin $d.Site.Avatar}}<img class="c-avatar" src="{{$d.Site.Avatar}}" alt="" width="38" height="38">{{else}}<span class="c-avatar {{if $c.IsAdmin}}is-admin{{else}}{{avatarHue $c.Name}}{{end}}" aria-hidden="true">{{firstRune $c.Name}}</span>{{end}}
+  <div class="c-body">
+    <div class="c-head">
+      {{if $c.URL}}<a class="c-name" href="{{$c.URL}}" rel="nofollow ugc noopener" target="_blank">{{$c.Name}}</a>{{else}}<span class="c-name">{{$c.Name}}</span>{{end}}
+      {{if $c.IsAdmin}}<span class="c-badge">博主</span>{{end}}
+      {{if eq $c.Status 0}}<span class="c-badge c-badge-pending">待审核，访客看不到</span>{{end}}
+      {{with $c.ReplyTo}}<span class="c-reply-to">回复 {{.}}</span>{{end}}
+      <a class="c-time" href="#comment-{{$c.ID}}"><time datetime="{{iso $c.CreatedAt}}" title="{{cndatetime $c.CreatedAt}}">{{shortdt $c.CreatedAt}}</time></a>
+    </div>
+    <div class="c-content">{{commentHTML $c.Content}}</div>
+    <div class="c-actions">
+      {{if $d.CommentsOpen}}<a class="text-btn" href="?reply={{$c.ID}}#comment-form" rel="nofollow" data-reply="{{$c.ID}}" data-name="{{$c.Name}}">回复</a>{{end}}
+      {{if $d.LoggedIn}}
+      {{if eq $c.Status 0}}<form method="post" action="/admin/comments/bulk"><input type="hidden" name="csrf" value="{{$d.CSRF}}"><input type="hidden" name="id" value="{{$c.ID}}"><input type="hidden" name="back" value="{{$d.Post.URL}}#comment-{{$c.ID}}"><button class="text-btn" name="action" value="approve">通过</button></form>{{end}}
+      <form method="post" action="/admin/comments/bulk" data-confirm="删除{{$c.Name}}的这条评论？{{if eq $c.ParentID 0}}楼下的回复会一起删除。{{end}}删除后无法恢复。" data-confirm-title="删除评论" data-confirm-ok="删除" data-danger><input type="hidden" name="csrf" value="{{$d.CSRF}}"><input type="hidden" name="id" value="{{$c.ID}}"><input type="hidden" name="back" value="{{$d.Post.URL}}#comments"><button class="text-btn danger" name="action" value="delete">删除</button></form>
+      {{end}}
+    </div>
+  </div>
+</article>
+{{end}}

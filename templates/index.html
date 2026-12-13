@@ -1,0 +1,39 @@
+{{define "content"}}
+{{if .Heading}}
+<div class="page-head">
+  <h1 class="page-title">{{.Heading}}</h1>
+  {{if .Query}}<p class="page-lead">找到 {{len .Posts}} 篇{{if gt .TotalPages 1}}（本页）{{end}}</p>
+  {{else if .Category}}<p class="page-lead">分类下共 {{.Category.Published}} 篇文章</p>{{end}}
+</div>
+{{else}}<h1 class="sr-only">{{.Site.Title}}</h1>{{end}}
+<form class="search" action="/" method="get" role="search">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+  <input type="search" name="q" value="{{.Query}}" placeholder="搜索文章标题或内容" aria-label="搜索文章">
+</form>
+{{if not .Query}}{{template "catchips" .}}{{end}}
+{{if .Posts}}
+<ol class="card posts">
+{{range .Posts}}
+  <li class="post-row">
+    <h2 class="post-title"><a href="{{.URL}}">{{.Title}}</a></h2>
+    <time class="post-day" datetime="{{iso .CreatedAt}}" title="发布于 {{cndatetime .CreatedAt}}">{{cndate .CreatedAt}}</time>
+    <div class="post-meta">
+      {{if .Private}}<span class="post-private" title="只有登录后才能看到"><svg class="lock" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>非公开</span>{{end}}
+      {{if .CategoryName}}<a class="post-cat" href="{{catURL .CategoryID}}">{{.CategoryName}}</a>{{end}}
+      {{range .Tags}}<a class="post-tag" href="{{tagURL .}}">#{{.}}</a>{{end}}
+      {{if .CommentCount}}<a class="post-comments" href="{{.URL}}#comments" title="{{.CommentCount}} 条评论"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4.5 3.5v-3.5h-1a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>{{.CommentCount}}</a>{{end}}
+      {{if .Edited}}<span class="post-edited" title="发布后最后一次修改：{{cndatetime .EditedAt}}">编辑于 <time datetime="{{iso .EditedAt}}">{{shortdt .EditedAt}}</time></span>{{end}}
+    </div>
+  </li>
+{{end}}
+</ol>
+{{else}}
+<div class="card empty">
+  {{if .Query}}<p>没有找到包含“{{.Query}}”的文章，换个关键词试试。</p><p><a class="btn btn-secondary btn-sm" href="/">查看全部文章</a></p>
+  {{else if .Category}}<p>这个分类下还没有文章。</p>{{if .LoggedIn}}<p><a class="btn btn-primary" href="/admin/new?category={{.Category.ID}}">在这个分类下写文章</a></p>{{end}}
+  {{else if .LoggedIn}}<p>还没有文章。</p><p><a class="btn btn-primary" href="/admin/new">写第一篇文章</a></p>
+  {{else}}<p>还没有文章，作者很快会写下第一篇。</p>{{end}}
+</div>
+{{end}}
+{{template "pager" .}}
+{{end}}

@@ -1,0 +1,13 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">分类</h1>
+  <p class="page-lead">{{if .Categories}}共 {{len .Categories}} 个分类{{else}}还没有分类{{end}}</p>
+</div>
+<div class="card">
+{{if .Categories}}
+  <div class="tag-grid">
+    {{range .Categories}}<a class="tag-card" href="{{catURL .ID}}"><b>{{.Name}}</b><span>{{.Published}} 篇</span></a>{{end}}
+  </div>
+{{else}}<p class="empty">{{if .LoggedIn}}到 <a href="/admin/categories">写作台 → 分类</a> 新建分类，写文章时就能选择了。{{else}}作者还没有给文章分类。{{end}}</p>{{end}}
+</div>
+{{end}}

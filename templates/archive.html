@@ -1,0 +1,16 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">归档</h1>
+  <p class="page-lead">按发布时间排列的全部文章</p>
+</div>
+<div class="card">
+{{range .Archive}}
+  <section class="archive-group">
+    <h2 class="archive-month">{{.Label}}<span>{{len .Posts}} 篇</span></h2>
+    <ul class="archive-list">
+      {{range .Posts}}<li><a href="{{.URL}}"><time datetime="{{iso .CreatedAt}}">{{monthday .CreatedAt}}</time><span>{{.Title}}{{if .Private}} <svg class="lock" aria-label="非公开" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>{{end}}</span></a></li>{{end}}
+    </ul>
+  </section>
+{{else}}<p class="empty">还没有文章。</p>{{end}}
+</div>
+{{end}}

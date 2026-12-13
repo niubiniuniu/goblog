@@ -1,0 +1,45 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="admin-head">
+  <div class="page-head">
+    <h1 class="page-title">登录设备</h1>
+    <p class="page-lead">在这些设备上登录过写作台。不认识的设备，点“退出”让它下线。</p>
+  </div>
+  {{if gt (len .Devices) 1}}
+  <form method="post" action="/admin/devices/others/revoke" data-confirm="除了当前这台，其他设备全部退出登录。" data-confirm-title="退出其他设备" data-confirm-ok="全部退出" data-danger>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="btn btn-danger-ghost">退出其他所有设备</button>
+  </form>
+  {{end}}
+</div>
+<div class="card list-card">
+  {{range .Devices}}
+  <div class="p-item device{{if .Current}} is-current{{end}}">
+    <span class="device-icon" aria-hidden="true">
+      {{if .Mobile}}<svg viewBox="0 0 24 24" width="22" height="22"><rect x="7" y="2.5" width="10" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18.5h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      {{else}}<svg viewBox="0 0 24 24" width="22" height="22"><rect x="3" y="4.5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}
+    </span>
+    <div class="p-title">
+      <b class="device-name">{{device .}}</b>
+      {{if .Current}}<span class="state state-pub">当前设备</span>{{end}}
+      {{if .Persistent}}<span class="state state-page">保持登录</span>{{else}}<span class="state state-draft">临时登录</span>{{end}}
+      <div class="p-meta">
+        <span>{{.Email}}</span>
+        <span>IP {{.IP}}</span>
+        <span>最近活动 {{datetime .LastSeen}}</span>
+        <span>登录于 {{datetime .CreatedAt}}</span>
+      </div>
+    </div>
+    <div class="p-actions">
+      <form method="post" action="/admin/devices/{{.ID}}/revoke" data-confirm="{{if .Current}}退出当前这台设备的登录？退出后需要重新用邮箱验证码登录。{{else}}让这台设备（{{device .}}）退出登录？{{end}}" data-confirm-title="退出登录" data-confirm-ok="退出" data-danger>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="text-btn danger">退出</button>
+      </form>
+    </div>
+  </div>
+  {{else}}
+  <div class="empty"><p>没有登录中的设备。</p></div>
+  {{end}}
+</div>
+<p class="hint devices-hint">临时登录的设备关闭浏览器后会自动退出，12 小时不操作也会失效；保持登录的设备有效期 {{.SessionDays}} 天，期间只要有访问就自动续期，连续 {{.SessionDays}} 天没有访问才需要重新登录。</p>
+{{end}}

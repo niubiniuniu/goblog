@@ -1,0 +1,167 @@
+/* ============================================================
+   导出 PDF：屏幕上是“纸张预览”，打印时是 A4 排版
+   ============================================================ */
+
+@page {
+  size: A4;
+  margin: 20mm 18mm 22mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    font-size: 8.5pt;
+    color: #8a94a6;
+  }
+}
+@page cover {
+  @bottom-center { content: none; }
+}
+
+body.export {
+  margin: 0;
+  background: #e6e9f0;
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ---------- 顶部工具条（只在屏幕上） ---------- */
+.x-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 12px 20px 10px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, .92);
+  backdrop-filter: saturate(1.6) blur(12px);
+}
+.x-bar-in { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; max-width: 210mm; margin: 0 auto; }
+.x-info { display: flex; flex-direction: column; min-width: 0; margin-right: auto; line-height: 1.35; }
+.x-info b { font-size: 15px; }
+.x-info span { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46ch; }
+.x-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin: 0; }
+.x-opt { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 14px; color: var(--ink-2); }
+.x-opt select {
+  height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r);
+  background-color: var(--surface); color: var(--ink); font: inherit; font-size: 14px;
+}
+.x-hint { max-width: 210mm; margin: 8px auto 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.x-hint b { color: var(--ink-2); font-weight: 600; }
+.x-warn { color: var(--amber); }
+
+/* ---------- 纸张 ---------- */
+.x-doc { padding: 28px 16px 64px; }
+.sheet {
+  box-sizing: border-box;
+  width: 210mm;
+  max-width: 100%;
+  margin: 0 auto 24px;
+  padding: 20mm 18mm;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .08), 0 10px 30px rgba(16, 24, 40, .08);
+}
+
+/* ---------- 封面 ---------- */
+.cover {
+  page: cover;
+  display: flex;
+  flex-direction: column;
+  min-height: 297mm;
+}
+.cover-top { display: flex; align-items: center; gap: 12px; }
+.cover-logo { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; flex: none; }
+.cover-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--primary); color: #fff; font-size: 22px; font-weight: 800;
+}
+.cover-site { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.cover-main { margin-top: auto; margin-bottom: auto; padding: 40px 0; }
+.cover-title {
+  margin: 0;
+  font-size: 40px;
+  line-height: 1.25;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+.cover-sub {
+  margin: 14px 0 0;
+  padding-left: 14px;
+  border-left: 4px solid var(--primary);
+  font-size: 20px;
+  color: var(--ink-2);
+}
+.cover-facts { display: flex; flex-wrap: wrap; gap: 14px 40px; margin: 44px 0 0; }
+.cover-facts div { min-width: 0; }
+.cover-facts dt { color: var(--muted); font-size: 13px; }
+.cover-facts dd { margin: 4px 0 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cover-foot {
+  display: flex; flex-wrap: wrap; gap: 6px 24px;
+  padding-top: 16px; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: 13px;
+}
+
+/* ---------- 目录 ---------- */
+.toc-title { margin: 0 0 22px; font-size: 26px; font-weight: 800; }
+.toc-list { list-style: none; margin: 0; padding: 0; }
+.toc-list li { break-inside: avoid; }
+.toc-list a {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+  color: var(--ink); text-decoration: none;
+}
+.toc-num { flex: none; min-width: 2em; color: var(--primary); font-weight: 700; font-variant-numeric: tabular-nums; }
+.toc-name { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.toc-dots { flex: 1; min-width: 24px; border-bottom: 1px dotted var(--line-strong); transform: translateY(-4px); }
+.toc-list time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 文章 ---------- */
+.x-head { margin-bottom: 26px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.x-num { display: block; margin-bottom: 6px; color: var(--primary); font-size: 13px; font-weight: 700; }
+.x-title { margin: 0; font-size: 28px; line-height: 1.35; font-weight: 800; overflow-wrap: anywhere; }
+.x-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.x-draft { color: var(--amber); font-weight: 600; }
+
+.export .prose img { box-shadow: none; border: 1px solid var(--line); max-width: 100%; height: auto; }
+.export .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+.export .prose table { break-inside: auto; }
+.export .prose tr, .export .prose img, .export .prose pre, .export .prose blockquote, .export .prose a.file-link { break-inside: avoid; }
+.export .prose h1, .export .prose h2, .export .prose h3, .export .prose h4 { break-after: avoid; }
+.export .prose p { orphans: 2; widows: 2; }
+
+@media (max-width: 820px) {
+  .x-doc { padding: 16px 0 40px; }
+  .sheet { padding: 28px 20px; margin-bottom: 14px; }
+  .cover { min-height: auto; }
+  .cover-main { padding: 72px 0; }
+  .cover-title { font-size: 30px; }
+  .x-info span { max-width: 60vw; }
+}
+
+/* ---------- 打印 ---------- */
+@media print {
+  body.export { background: #fff; }
+  .x-bar { display: none !important; }
+  .x-doc { padding: 0; }
+  .sheet {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    break-after: page;
+  }
+  .sheet:last-child { break-after: auto; }
+  .cover { min-height: 250mm; }
+  .cover-main { padding: 0; }
+
+  .x-title { font-size: 20pt; }
+  .export .prose { font-size: 10.5pt; line-height: 1.8; }
+  .export .prose h1 { font-size: 17pt; }
+  .export .prose h2 { font-size: 14.5pt; }
+  .export .prose h3 { font-size: 12.5pt; }
+  .export .prose h4, .export .prose h5, .export .prose h6 { font-size: 11pt; }
+  .export .prose pre code { font-size: 9pt; }
+  .export .prose table { font-size: 9.5pt; }
+  .export .prose a { text-decoration-thickness: 1px; }
+  .export .prose a.file-link { box-shadow: none; }
+}

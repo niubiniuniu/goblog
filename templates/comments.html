@@ -1,0 +1,91 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+<div class="admin-head">
+  <div class="page-head">
+    <h1 class="page-title">评论</h1>
+    <p class="page-lead">{{if eq .Site.CommentMode "off"}}评论已关闭，访客看不到评论框。{{else if eq .Site.CommentMode "review"}}访客的评论审核通过后才会显示。{{else}}访客的评论直接显示（链接很多的仍需审核）。{{end}}<a href="/admin/settings#commentSettings">修改评论设置</a></p>
+  </div>
+</div>
+{{$c := .CommentCounts}}
+<nav class="chips" aria-label="按状态筛选">
+  <a class="chip{{if eq .CommentFilter "pending"}} is-active{{end}}" href="/admin/comments?status=pending">待审核<span>{{index $c 0}}</span></a>
+  <a class="chip{{if eq .CommentFilter "ok"}} is-active{{end}}" href="/admin/comments?status=ok">已通过<span>{{index $c 1}}</span></a>
+  <a class="chip{{if eq .CommentFilter "spam"}} is-active{{end}}" href="/admin/comments?status=spam">垃圾评论<span>{{index $c 2}}</span></a>
+  <a class="chip{{if eq .CommentFilter "all"}} is-active{{end}}" href="/admin/comments?status=all">全部<span>{{add (index $c 0) (index $c 1)}}</span></a>
+</nav>
+
+<form id="commentBulk" method="post" action="/admin/comments/bulk">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="/admin/comments?status={{.CommentFilter}}{{if gt .Page 1}}&page={{.Page}}{{end}}">
+</form>
+<div class="card list-card" id="commentList">
+  {{if .AdminComments}}
+  <div class="list-head">
+    <label class="check sel-all"><input type="checkbox" id="commentAll" aria-label="全选"> <span id="commentSelCount">本页 {{len .AdminComments}} 条，最新的在前</span></label>
+  </div>
+  {{end}}
+  {{range .AdminComments}}
+  <div class="cm-item{{if eq .Status 0}} is-pending{{end}}" id="cm-{{.ID}}">
+    <input class="p-sel cm-sel" type="checkbox" name="id" value="{{.ID}}" form="commentBulk" aria-label="选择{{.Name}}的评论">
+    {{if and .IsAdmin $.Site.Avatar}}<img class="c-avatar" src="{{$.Site.Avatar}}" alt="" width="38" height="38">{{else}}<span class="c-avatar {{if .IsAdmin}}is-admin{{else}}{{avatarHue .Name}}{{end}}" aria-hidden="true">{{firstRune .Name}}</span>{{end}}
+    <div class="cm-main">
+      <div class="c-head">
+        {{if .URL}}<a class="c-name" href="{{.URL}}" rel="nofollow noopener" target="_blank">{{.Name}}</a>{{else}}<span class="c-name">{{.Name}}</span>{{end}}
+        {{if .IsAdmin}}<span class="c-badge">博主</span>{{end}}
+        {{if eq .Status 0}}<span class="state state-draft">待审核</span>{{else if eq .Status 2}}<span class="state state-spam">垃圾</span>{{end}}
+        {{with .ReplyTo}}<span class="c-reply-to">回复 {{.}}</span>{{end}}
+        <span class="c-time">{{datetime .CreatedAt}}</span>
+      </div>
+      <div class="c-content">{{commentHTML .Content}}</div>
+      <div class="cm-meta">
+        <a href="/post/{{.PostID}}#comment-{{.ID}}" target="_blank">《{{.PostTitle}}》</a>
+        {{with .Email}}<span>{{.}}</span>{{end}}
+        {{with .IP}}<span>IP {{.}}</span>{{end}}
+      </div>
+      <div class="cm-actions">
+        {{if ne .Status 1}}<button type="submit" form="cm-act-{{.ID}}" name="action" value="approve" class="text-btn">通过</button>{{end}}
+        {{if eq .Status 1}}<button type="submit" form="cm-act-{{.ID}}" name="action" value="pending" class="text-btn">撤回审核</button>{{end}}
+        {{if ne .Status 2}}<button type="submit" form="cm-act-{{.ID}}" name="action" value="spam" class="text-btn">垃圾评论</button>{{end}}
+        <button type="submit" form="cm-del-{{.ID}}" class="text-btn danger">删除</button>
+        {{if ne .Status 2}}
+        <details class="cm-reply">
+          <summary class="text-btn">回复</summary>
+          <form method="post" action="/admin/comments/{{.ID}}/reply" class="cm-reply-form">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="back" value="/admin/comments?status={{$.CommentFilter}}">
+            <textarea name="content" rows="3" required maxlength="2000" placeholder="以博主身份回复{{.Name}}{{if eq .Status 0}}（会同时通过这条评论）{{end}}"></textarea>
+            <button type="submit" class="btn btn-primary btn-sm">发表回复</button>
+          </form>
+        </details>
+        {{end}}
+      </div>
+      <form id="cm-act-{{.ID}}" method="post" action="/admin/comments/bulk" hidden>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+        <input type="hidden" name="back" value="/admin/comments?status={{$.CommentFilter}}{{if gt $.Page 1}}&page={{$.Page}}{{end}}">
+      </form>
+      <form id="cm-del-{{.ID}}" method="post" action="/admin/comments/bulk" hidden data-confirm="删除{{.Name}}的这条评论？{{if eq .ParentID 0}}它下面的回复会一起删除。{{end}}删除后无法恢复。" data-confirm-title="删除评论" data-confirm-ok="删除" data-danger>
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="delete">
+        <input type="hidden" name="back" value="/admin/comments?status={{$.CommentFilter}}{{if gt $.Page 1}}&page={{$.Page}}{{end}}">
+      </form>
+    </div>
+  </div>
+  {{else}}
+  <div class="empty">
+    {{if eq .CommentFilter "pending"}}<p>没有待审核的评论。</p>{{else if eq .CommentFilter "spam"}}<p>没有垃圾评论。</p>{{else}}<p>还没有评论。</p>{{end}}
+  </div>
+  {{end}}
+</div>
+{{template "pager" .}}
+{{if .AdminComments}}
+<div class="bulk-bar" id="commentBar" role="region" aria-label="批量操作">
+  <span class="bulk-count">批量操作</span>
+  <button type="submit" form="commentBulk" name="action" value="approve" class="btn btn-secondary btn-sm">通过</button>
+  <button type="submit" form="commentBulk" name="action" value="spam" class="btn btn-secondary btn-sm">垃圾评论</button>
+  <button type="submit" form="commentBulk" name="action" value="delete" class="btn btn-danger-ghost btn-sm">删除</button>
+  <button type="button" class="icon-btn bulk-close" aria-label="取消选择" title="取消选择" hidden>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+</div>
+{{end}}
+{{end}}

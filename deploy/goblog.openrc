@@ -1,0 +1,38 @@
+#!/sbin/openrc-run
+# Alpine Linux 开机自启脚本（内部调用 goblog start / stop，和手动执行命令效果一样）
+# 安装：sh install.sh（或手动 cp goblog.openrc /etc/init.d/goblog && rc-update add goblog）
+
+name="goblog"
+description="GoBlog 博客"
+
+: "${GOBLOG_BIN:=/usr/local/bin/goblog}"
+: "${GOBLOG_CONFIG:=/etc/goblog/goblog.conf}"
+
+extra_started_commands="reload"
+
+depend() {
+	need net
+	after firewall
+}
+
+start() {
+	ebegin "Starting ${name}"
+	"${GOBLOG_BIN}" -c "${GOBLOG_CONFIG}" start
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping ${name}"
+	"${GOBLOG_BIN}" -c "${GOBLOG_CONFIG}" stop
+	eend $?
+}
+
+reload() {
+	ebegin "Reloading ${name}"
+	"${GOBLOG_BIN}" -c "${GOBLOG_CONFIG}" reload
+	eend $?
+}
+
+status() {
+	"${GOBLOG_BIN}" -c "${GOBLOG_CONFIG}" status
+}

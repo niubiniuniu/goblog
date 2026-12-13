@@ -1,0 +1,56 @@
+{{define "content"}}
+<section class="view-login">
+  <div class="card login-card">
+    {{template "logo-lg" .Site}}
+    <h1 class="login-title">登录</h1>
+    {{if eq .Step "code"}}
+    <p class="page-lead">查收发到 <b>{{.Email}}</b> 的邮件，输入里面的 6 位验证码。</p>
+    {{template "flash" .}}
+    <form method="post" action="/login/verify" id="codeForm">
+      <input type="hidden" name="email" value="{{.Email}}">
+      <input type="hidden" name="next" value="{{.Next}}">
+      {{template "tempcheck" .}}
+      <div class="field">
+        <label for="loginCode">验证码</label>
+        <div class="code-wrap{{if .Error}} is-error{{end}}">
+          <div class="code-boxes" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <input type="text" id="loginCode" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code"
+                 maxlength="6" pattern="[0-9]*" required autofocus spellcheck="false">
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-lg btn-block">登录</button>
+    </form>
+    <div class="login-links">
+      <form method="post" action="/login/code">
+        <input type="hidden" name="email" value="{{.Email}}">
+        <input type="hidden" name="next" value="{{.Next}}">
+        {{if .Temp}}<input type="hidden" name="temp" value="1">{{end}}
+        <button type="submit" class="text-btn">重新发送</button>
+      </form>
+      <a class="text-btn" href="/login?next={{.Next}}">换个邮箱</a>
+    </div>
+    {{else}}
+    <p class="page-lead">输入邮箱，我们会把登录验证码发到这个邮箱。</p>
+    {{template "flash" .}}
+    <form method="post" action="/login/code">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <div class="field">
+        <label for="loginEmail">邮箱</label>
+        <input type="email" id="loginEmail" name="email" value="{{.Email}}" placeholder="name@example.com" required autofocus
+               autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false">
+      </div>
+      {{template "tempcheck" .}}
+      <button type="submit" class="btn btn-primary btn-lg btn-block">发送验证码</button>
+    </form>
+    <p class="login-foot">只有站长设置过的邮箱能收到验证码</p>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "tempcheck"}}
+<label class="temp-check">
+  <input type="checkbox" name="temp" value="1"{{if .Temp}} checked{{end}}>
+  <span><b>临时登录</b>关闭浏览器后自动退出，适合在别人的电脑上用</span>
+</label>
+{{end}}

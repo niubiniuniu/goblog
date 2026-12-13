@@ -1,0 +1,13 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">标签</h1>
+  <p class="page-lead">{{if .Tags}}共 {{len .Tags}} 个标签{{else}}还没有标签{{end}}</p>
+</div>
+<div class="card">
+{{if .Tags}}
+  <div class="tag-grid">
+    {{range .Tags}}<a class="tag-card" href="{{tagURL .Name}}"><b>{{.Name}}</b><span>{{.Count}} 篇</span></a>{{end}}
+  </div>
+{{else}}<p class="empty">写文章时在“标签”一栏填上，就会出现在这里。</p>{{end}}
+</div>
+{{end}}
