@@ -528,10 +528,13 @@
   // 表单提交时按钮显示“处理中”，防止重复点击
   $$('form').forEach(function (f) {
     if (f.id === 'editor-form' || f.hasAttribute('data-confirm') || f.hasAttribute('data-nobusy') || f.id === 'restoreForm') return;
-    f.addEventListener('submit', function () {
-      var btn = $('button[type=submit].btn', f);
-      if (!btn) return;
-      setTimeout(function () { btn.disabled = true; }, 0);
+    f.addEventListener('submit', function (e) {
+      var btn = (e.submitter && e.submitter.classList.contains('btn')) ? e.submitter : $('button[type=submit].btn', f);
+      if (!btn || btn.hasAttribute('data-nobusy')) return; // 比如“直接下载”：页面不会跳转
+      setTimeout(function () {
+        btn.disabled = true;
+        if (btn.dataset.busy) btn.textContent = btn.dataset.busy;
+      }, 0);
     });
   });
 })();

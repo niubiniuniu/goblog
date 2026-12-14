@@ -43,6 +43,7 @@ type App struct {
 	restoreMu sync.Mutex  // 同一时间只允许一个恢复任务
 	uploadMu  sync.Mutex  // 比对重复文件和登记新附件时串行，避免同一个文件被存两份
 	hashing   atomic.Bool // 正在后台补算附件哈希
+	backupMu  sync.Mutex  // 生成 / 删除服务器上的备份时串行
 	config    atomic.Pointer[Config]
 
 	// sendMail 默认通过 SMTP 发信（测试时可以替换）
@@ -145,16 +146,18 @@ type PageData struct {
 	MaxUploadMB  int
 
 	// 回收站
-	TrashCount   int // 写作台标签上显示的数量
-	TrashItems   []TrashItem
-	TrashKind    string // 筛选：空 / post / file
-	TrashPosts   int
-	TrashFiles   int
-	TrashDays    int
-	SessionDays  int
-	Undo         *UndoAction // 刚删除的内容，提示里带“撤销”
-	Custom       *CustomCode // 自定义代码：前台页面输出，设置页编辑
-	InjectCustom bool        // 当前页面是否加载自定义代码（写作台、登录页不加载）
+	TrashCount      int // 写作台标签上显示的数量
+	TrashItems      []TrashItem
+	TrashKind       string // 筛选：空 / post / file
+	TrashPosts      int
+	TrashFiles      int
+	TrashDays       int
+	Backups         *BackupPage
+	BackupHighlight string
+	SessionDays     int
+	Undo            *UndoAction // 刚删除的内容，提示里带“撤销”
+	Custom          *CustomCode // 自定义代码：前台页面输出，设置页编辑
+	InjectCustom    bool        // 当前页面是否加载自定义代码（写作台、登录页不加载）
 
 	// 评论
 	Comments        []Comment
@@ -181,25 +184,28 @@ type UndoAction struct {
 
 // 跳转后在页面上显示的成功提示（?ok=代码）
 var flashMessages = map[string]string{
-	"saved":          "已保存。",
-	"files_private":  "已设为非公开：访客打不开，登录后才能查看。",
-	"files_public":   "已设为公开：任何人都能通过链接打开。",
-	"settings":       "设置已保存。",
-	"deleted":        "已删除。",
-	"cat_created":    "分类已创建。",
-	"cat_renamed":    "分类已改名。",
-	"cat_deleted":    "分类已删除，其中的文章已变为未分类。",
-	"avatar":         "头像已更新。",
-	"avatar_removed": "已改回默认头像。",
-	"restored":       "已从备份恢复。恢复前的数据库已自动另存到数据目录的 backups 文件夹。",
-	"revoked":        "该设备已退出登录。",
-	"revoked_others": "其他设备已全部退出登录。",
-	"file_deleted":   "附件已删除。",
-	"post_restored":  "已恢复，文章回到了原来的位置。",
-	"file_restored":  "已恢复，附件原来的链接可以继续使用。",
-	"purged":         "已彻底删除。",
-	"trash_emptied":  "回收站已清空。",
-	"custom_code":    "自定义代码已保存，前台页面刷新后生效。",
+	"saved":           "已保存。",
+	"files_private":   "已设为非公开：访客打不开，登录后才能查看。",
+	"files_public":    "已设为公开：任何人都能通过链接打开。",
+	"settings":        "设置已保存。",
+	"deleted":         "已删除。",
+	"cat_created":     "分类已创建。",
+	"cat_renamed":     "分类已改名。",
+	"cat_deleted":     "分类已删除，其中的文章已变为未分类。",
+	"avatar":          "头像已更新。",
+	"avatar_removed":  "已改回默认头像。",
+	"restored":        "已从备份恢复。恢复前的数据库已自动保存，在下面的列表里（“恢复前自动保存”），需要时可以再恢复回去。",
+	"backup_created":  "备份完成，已保存在服务器上，可以在下面的列表里下载。",
+	"backup_deleted":  "备份已删除。",
+	"backup_schedule": "自动备份设置已保存。",
+	"revoked":         "该设备已退出登录。",
+	"revoked_others":  "其他设备已全部退出登录。",
+	"file_deleted":    "附件已删除。",
+	"post_restored":   "已恢复，文章回到了原来的位置。",
+	"file_restored":   "已恢复，附件原来的链接可以继续使用。",
+	"purged":          "已彻底删除。",
+	"trash_emptied":   "回收站已清空。",
+	"custom_code":     "自定义代码已保存，前台页面刷新后生效。",
 }
 
 func NewApp(store *Store, cfg *Config) (*App, error) {
@@ -253,6 +259,7 @@ func (a *App) loadTemplates() error {
 		"avatarHue":   avatarHue,
 		"firstRune":   firstRune,
 		"cndatetime":  func(t time.Time) string { return t.Local().Format("2006年1月2日 15:04") },
+		"hours":       func() []int { return make([]int, 24) },
 		// shortdt：今年的省略年份
 		"shortdt": func(t time.Time) string {
 			if t.Local().Year() == time.Now().Year() {
@@ -275,7 +282,7 @@ func (a *App) loadTemplates() error {
 	a.pages = map[string]*template.Template{}
 	names := []string{"index.html", "post.html", "tags.html", "archive.html", "login.html",
 		"admin.html", "edit.html", "settings.html", "error.html", "categories.html",
-		"admin_categories.html", "devices.html", "files.html", "trash.html", "comments.html"}
+		"admin_categories.html", "devices.html", "files.html", "trash.html", "comments.html", "backups.html"}
 	for _, n := range names {
 		t, err := template.New(n).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+n)
 		if err != nil {
@@ -1349,6 +1356,7 @@ func (a *App) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
+	extendDeadline(w, 2*time.Hour)
 	if err := writeBackup(w, a.store, a.dataDir, a.uploadDir, withFiles); err != nil {
 		log.Printf("生成备份失败: %v", err)
 	}
@@ -1462,7 +1470,7 @@ func (a *App) handleRestore(w http.ResponseWriter, r *http.Request) {
 	log.Printf("已从备份恢复：%d 篇文章，%d 个分类，%d 个附件（写入 %d 个文件），用时 %v；恢复前的数据库保存在 %s",
 		res.Posts, res.Categories, res.Files, res.FilesWritten, time.Since(start).Round(time.Millisecond), res.SafetyBackup)
 	if !wantJSON {
-		http.Redirect(w, r, "/admin/settings?ok=restored", http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/backups?ok=restored", http.StatusSeeOther)
 		return
 	}
 	msg := fmt.Sprintf("已恢复 %d 篇文章、%d 个分类、%d 个附件。", res.Posts, res.Categories, res.Files)
@@ -1598,6 +1606,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /admin/settings", a.admin(a.handleSettingsForm))
 	mux.HandleFunc("POST /admin/settings", a.admin(a.handleSettings))
 	mux.HandleFunc("POST /admin/backup", a.admin(a.handleBackup))
+	mux.HandleFunc("GET /admin/backups", a.admin(a.handleBackupsPage))
+	mux.HandleFunc("POST /admin/backups/create", a.admin(a.handleBackupCreate))
+	mux.HandleFunc("POST /admin/backups/schedule", a.admin(a.handleBackupSchedule))
+	mux.HandleFunc("GET /admin/backups/file/{name}", a.admin(a.handleBackupDownload))
+	mux.HandleFunc("POST /admin/backups/file/{name}/delete", a.admin(a.handleBackupDelete))
+	mux.HandleFunc("POST /admin/backups/file/{name}/restore", a.admin(a.handleBackupRestore))
 	mux.HandleFunc("POST /admin/restore", a.admin(a.handleRestore))
 
 	mux.HandleFunc("/", a.notFound)

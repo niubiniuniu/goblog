@@ -191,9 +191,9 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Errorf("自动备份没有清理: %d 份", len(ents))
 	}
 
-	// 设置页有恢复入口
-	if _, page := getPage(t, c, srv.URL+"/admin/settings"); !strings.Contains(page, `id="restoreForm"`) || !strings.Contains(page, "只备份数据库") {
-		t.Error("设置页缺少恢复入口")
+	// “备份”页有恢复入口，导航里有“备份”
+	if _, page := getPage(t, c, srv.URL+"/admin/backups"); !strings.Contains(page, `id="restoreForm"`) || !strings.Contains(page, "仅数据库") || !strings.Contains(page, `href="/admin/backups"`) {
+		t.Error("备份页缺少恢复入口")
 	}
 }
 

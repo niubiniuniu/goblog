@@ -80,35 +80,10 @@
   </div>
 </form>
 
-<div class="card settings-card" id="backupCard">
+<div class="card settings-card">
   <h2 class="block-title">备份与恢复</h2>
-  <p class="hint">完整备份包含数据库、所有附件和头像；只备份数据库的文件小得多，适合经常备份。</p>
-  <div class="backup-actions">
-    <form method="post" action="/admin/backup" data-nobusy>
-      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="files" value="1">
-      <button type="submit" class="btn btn-secondary btn-sm">下载完整备份</button>
-    </form>
-    <form method="post" action="/admin/backup" data-nobusy>
-      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="files" value="0">
-      <button type="submit" class="btn btn-secondary btn-sm">只备份数据库</button>
-    </form>
-  </div>
-
-  <h3 class="sub-title">从备份恢复</h3>
-  <p class="hint">选择之前下载的备份（.tar.gz）或数据库文件（.db）。恢复会用备份里的文章、分类、附件记录和站点设置<b>替换</b>现在的内容；现有的附件文件不会删除，当前登录也不受影响。恢复前会自动把现在的数据库另存到数据目录的 backups 文件夹。</p>
-  <form id="restoreForm" class="restore-form" method="post" action="/admin/restore" enctype="multipart/form-data">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label class="file-pick">
-      <input type="file" name="backup" id="restoreFile" accept=".gz,.tgz,.db,.sqlite,application/gzip,application/x-gzip" required>
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span id="restoreName">选择备份文件</span>
-    </label>
-    <button type="submit" class="btn btn-danger btn-sm" id="restoreBtn">从备份恢复</button>
-  </form>
-  <div class="restore-progress" id="restoreProgress" hidden>
-    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="恢复进度"><span></span></div>
-    <p class="restore-status" id="restoreStatus" aria-live="polite"></p>
-  </div>
+  <p class="hint">立即备份、定时自动备份、下载和从备份恢复，都在「备份」页面。</p>
+  <a class="btn btn-secondary btn-sm" href="/admin/backups">打开备份页面</a>
 </div>
 
 <div class="card settings-card">

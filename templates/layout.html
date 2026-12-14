@@ -102,6 +102,7 @@
   <a href="/admin/comments"{{if eq .Path "/admin/comments"}} aria-current="page"{{end}}>评论{{if .PendingComments}}<span class="tab-count is-hot" title="待审核">{{.PendingComments}}</span>{{end}}</a>
   <a href="/admin/devices"{{if eq .Path "/admin/devices"}} aria-current="page"{{end}}>登录设备</a>
   <a href="/admin/trash"{{if eq .Path "/admin/trash"}} aria-current="page"{{end}}>回收站{{if .TrashCount}}<span class="tab-count">{{.TrashCount}}</span>{{end}}</a>
+  <a href="/admin/backups"{{if eq .Path "/admin/backups"}} aria-current="page"{{end}}>备份</a>
   <a href="/admin/settings"{{if eq .Path "/admin/settings"}} aria-current="page"{{end}}>站点设置</a>
 </nav>
 {{end}}

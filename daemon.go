@@ -385,6 +385,7 @@ func cmdRun(cfg *Config) error {
 			time.Sleep(time.Hour)
 		}
 	}()
+	go app.backupLoop() // 定时自动备份
 	for {
 		select {
 		case err := <-serveErr:

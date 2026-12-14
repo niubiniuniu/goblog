@@ -405,7 +405,8 @@ func pruneSafetyBackups(dir string) {
 }
 
 // 恢复时保留当前值、不从备份覆盖的设置项。
-var restoreKeepSettings = []string{"session_secret", "files_version", "files_last_change", "files_last_source"}
+// 自动备份的设置也保留（恢复旧备份不应该把定时备份关掉）。
+var restoreKeepSettings = append([]string{"session_secret", "files_version", "files_last_change", "files_last_source"}, backupSettingKeys...)
 
 // RestoreFrom 在一个事务里用另一个（已升级到当前版本的）数据库替换内容。
 // 会话表不动，所以当前登录保持有效。
