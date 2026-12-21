@@ -39,6 +39,7 @@ const usage = `GoBlog %s —— 单文件博客系统
   run                在前台运行（给 systemd / OpenRC / Docker 用，按 Ctrl+C 停止）
   init               生成配置文件模板
   test-mail 邮箱     发一封测试邮件，检查 SMTP 配置是否正确
+  healthcheck        检查网站是否正常运行（给容器的健康检查用）
   backup [文件路径]  备份数据库和全部附件为 .tar.gz（加 --db-only 只备份数据库；
                      路径以 .db 结尾则只导出数据库文件）。运行中也可以安全执行
   restore 备份文件   从备份恢复（.tar.gz 或 .db），会先确认；加 -y 跳过确认
@@ -130,6 +131,8 @@ func main() {
 		}
 	case "run":
 		err = cmdRun(cfg)
+	case "healthcheck":
+		err = cmdHealthcheck(cfg)
 	case "test-mail":
 		if len(rest) != 1 {
 			fatal("用法: %s test-mail 收件邮箱", selfName())
@@ -176,8 +179,22 @@ func mustLoadConfig(flagPath string, createIfMissing bool) *Config {
 		if err := writeConfigTemplate(path); err != nil {
 			fatal("找不到配置文件，自动生成 %s 也失败了: %v", path, err)
 		}
-		fmt.Printf("首次运行，已生成配置文件: %s\n请先修改其中的 [smtp]（发信服务器）和 [login]（邮箱白名单），然后再执行: %s start\n", path, selfName())
-		os.Exit(1)
+		// 容器里：用环境变量（GOBLOG_SMTP_HOST 等）填好配置，齐全的话直接启动
+		n, ready, err := seedConfigFromEnv(path)
+		if err != nil {
+			fatal("%v", err)
+		}
+		if !ready {
+			if n > 0 {
+				fmt.Printf("首次运行，已根据环境变量生成配置文件: %s\n", path)
+			} else {
+				fmt.Printf("首次运行，已生成配置文件: %s\n", path)
+			}
+			fmt.Printf("还缺少发信服务器或登录白名单：请修改其中的 [smtp] 和 [login] 部分，然后再执行: %s %s\n", selfName(), map[bool]string{true: "start", false: "run"}[os.Getenv("GOBLOG_IN_CONTAINER") == ""])
+			fmt.Println("（容器里也可以设置环境变量 GOBLOG_SMTP_HOST、GOBLOG_SMTP_USERNAME、GOBLOG_SMTP_PASSWORD、GOBLOG_ADMIN_EMAILS 后重新创建容器）")
+			os.Exit(1)
+		}
+		fmt.Printf("首次运行，已根据环境变量生成配置文件: %s（之后修改请直接编辑这个文件）\n", path)
 	}
 	cfg, err := LoadConfig(path)
 	if err != nil {

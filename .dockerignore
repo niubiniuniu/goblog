@@ -1,0 +1,12 @@
+# 不要把本地数据、配置和密钥打进镜像
+data/
+goblog.conf
+secret.key
+*.db
+*.db-wal
+*.db-shm
+*.tar.gz
+dist/
+.git/
+.github/
+goblog

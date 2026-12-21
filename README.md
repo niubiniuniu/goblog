@@ -13,6 +13,7 @@
 - **发布时间和编辑时间**：文章页、首页列表、后台列表、导出的 PDF 都会显示；只有文章发布后改过标题、正文、标签或分类才会显示“编辑于”，原样保存或草稿阶段的修改不算
 - **点头像登录**：左上角头像就是登录入口，登录后回到原来的页面
 - **导出 PDF**：勾选文章点一下就直接下载 PDF（程序自带中文字体，服务器上不用装任何东西）：封面、带页码的目录、书签、页眉页脚，文字可复制、链接可点击
+- **容器运行**：GitHub 自动编译 amd64 / arm64 镜像推到 ghcr.io，Podman / Docker 一条命令启动，第一次用环境变量自动生成配置
 - **备份与恢复**：后台独立的「备份」页面：立即备份（完整或仅数据库，存到服务器或直接下载）、每天 / 每周定时自动备份并只保留最近几份、服务器上的备份一键下载 / 恢复 / 删除、上传电脑上的备份文件恢复；恢复前自动保存当前数据库，恢复错了能退回去；命令行 `goblog backup` / `goblog restore`
 - **评论**：访客填昵称就能评论（邮箱、网址可选），支持回复（楼中楼）、博主标记；默认审核后显示，也可以设为直接显示或关闭，单篇文章可单独关闭；新评论邮件通知博主；“写作台 → 评论”里审核、标为垃圾、删除、直接回复，支持批量操作；自带防刷（隐藏字段、提交时间检查、同一 IP 限频、重复内容拦截），不依赖任何第三方服务
 - **自定义代码**：“站点设置 → 自定义代码”里填 CSS 和 JavaScript，加到前台所有页面；可以直接粘贴统计代码（百度统计、Google Analytics、Umami 等），外部脚本的域名自动放行。写作台和登录页不加载，写错了也不影响后台
@@ -52,7 +53,7 @@
    git remote add origin https://github.com/你的用户名/goblog.git
    git push -u origin main
    ```
-3. 打开仓库的 **Actions** 页面，就能看到“编译”任务在运行，几分钟后完成。
+3. 打开仓库的 **Actions** 页面，就能看到“编译”任务在运行，几分钟后完成。除了下面的二进制文件，还会推送容器镜像（见“二、用容器运行”）。
 
 > 编译时 GitHub 会自动下载 SQLite 驱动，你本地不需要装 Go。
 
@@ -73,7 +74,134 @@
 
 ---
 
-## 二、快速开始
+## 二、用容器运行（Podman / Docker）
+
+推送到 GitHub 后，Actions 里的“容器镜像”任务会编译 **amd64 和 arm64** 两个架构的镜像，推送到 GitHub 自带的镜像仓库：
+
+```
+ghcr.io/你的用户名/goblog
+```
+
+| 标签 | 什么时候更新 |
+| --- | --- |
+| `latest` | main 分支每次推送 |
+| `1.2.3`、`1.2` | 打 `v1.2.3` 这样的标签时 |
+| `sha-1a2b3c4` | 每次推送（对应那次提交，想回退到某个版本时用） |
+
+> 第一次推送后，镜像默认是**私有**的。要么在 GitHub 个人主页 → **Packages** → goblog → **Package settings** → **Change visibility** 改成 Public；
+> 要么在服务器上先登录：`podman login ghcr.io -u 你的用户名`，密码填一个勾选了 `read:packages` 权限的 Personal Access Token。
+
+镜像基于 Alpine，里面只有一个静态编译的程序和发信用的根证书。容器里以 root 运行：rootless Podman 下它就是宿主机上执行 podman 的那个普通用户，
+挂载目录里的文件在宿主机上也归这个用户，可以直接编辑配置、拷贝备份，不会有权限问题。
+
+### 第一次运行
+
+数据全部放在挂载的目录里（下面用 `/mnt/goblog`）。第一次启动时程序用环境变量自动生成配置文件 `goblog.conf`，并把 SMTP 密码加密保存：
+
+```sh
+mkdir -p /mnt/goblog
+podman run -d --name goblog --restart=always \
+  --network host \
+  -v /mnt/goblog:/data \
+  -e GOBLOG_HOST=127.0.0.1 -e GOBLOG_PORT=8080 \
+  -e GOBLOG_ADMIN_EMAILS=you@example.com \
+  -e GOBLOG_SMTP_HOST=smtp.qq.com -e GOBLOG_SMTP_PORT=587 \
+  -e GOBLOG_SMTP_USERNAME=blog@qq.com \
+  -e GOBLOG_SMTP_PASSWORD='邮箱授权码' \
+  ghcr.io/你的用户名/goblog:latest
+
+podman logs -f goblog          # 看启动日志
+```
+
+用的是 host 网络（和 Caddy 一样），只监听本机的 127.0.0.1:8080，外网连不上，由 Caddy 反向代理：
+
+```
+blog.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+这样 Caddy 是从本机访问的，访客真实 IP 不需要额外设置。然后到后台“站点设置”把站点地址填成 `https://blog.example.com`。
+
+**环境变量只在第一次（目录里还没有 goblog.conf 时）用来生成配置文件**，之后以配置文件为准。要改设置就编辑 `/mnt/goblog/goblog.conf`，
+再 `podman restart goblog`。配置文件生成后，SMTP 密码已经加密保存在里面，建议把容器重建一次、去掉 `GOBLOG_SMTP_PASSWORD`，
+免得明文密码留在 `podman inspect` 里：
+
+```sh
+podman rm -f goblog
+podman run -d --name goblog --restart=always --network host -v /mnt/goblog:/data ghcr.io/你的用户名/goblog:latest
+```
+
+| 环境变量 | 对应配置 | 说明 |
+| --- | --- | --- |
+| `GOBLOG_ADMIN_EMAILS` | `[login] allowed_emails` | 能登录后台的邮箱，多个用逗号分隔（必填） |
+| `GOBLOG_SMTP_HOST` | `[smtp] host` | 发信服务器（必填） |
+| `GOBLOG_SMTP_PORT` | `[smtp] port` | 587（STARTTLS）或 465（SSL），默认 587 |
+| `GOBLOG_SMTP_USERNAME` | `[smtp] username` | SMTP 账号 |
+| `GOBLOG_SMTP_PASSWORD` | `[smtp] password` | SMTP 密码或授权码（必填，写入后立即加密） |
+| `GOBLOG_SMTP_FROM` | `[smtp] from` | 发信邮箱，默认同账号 |
+| `GOBLOG_SMTP_FROM_NAME` | `[smtp] from_name` | 发件人名称，默认用站点标题 |
+| `GOBLOG_HOST` / `GOBLOG_PORT` | `[server] host` / `port` | 监听地址和端口，默认所有网卡的 8080 |
+| `GOBLOG_TRUST_PROXY` | `[server] trust_proxy` | 见下面“不用 host 网络” |
+| `GOBLOG_TIMEZONE` 或 `TZ` | `[server] timezone` | 默认 Asia/Shanghai |
+
+必填的三项没给全时，程序只生成配置文件就退出，并在日志里提示：编辑 `/mnt/goblog/goblog.conf` 填好后 `podman start goblog` 即可。
+
+**不用 host 网络**的话，把端口只映射到本机，并信任所有来源（反正只有本机的 Caddy 能连到这个端口；rootless Podman 转发端口时，容器看到的来源地址不一定是 127.0.0.1）：
+
+```sh
+podman run -d --name goblog --restart=always -p 127.0.0.1:8080:8080 -v /mnt/goblog:/data \
+  -e GOBLOG_TRUST_PROXY=true -e GOBLOG_ADMIN_EMAILS=... -e GOBLOG_SMTP_HOST=... -e GOBLOG_SMTP_PASSWORD=... \
+  ghcr.io/你的用户名/goblog:latest
+```
+
+### 日常操作
+
+```sh
+podman logs -f goblog                                   # 日志（登录、错误、自动备份都在这里）
+podman exec goblog goblog test-mail you@example.com     # 测试发信
+podman exec goblog goblog reload                        # 改了 [smtp] / [login] 后重新加载，不中断
+podman restart goblog                                   # 改了其他配置后重启
+podman exec goblog goblog backup /data/full.tar.gz     # 命令行备份到 /mnt/goblog/full.tar.gz（后台“备份”页面也能做）
+podman exec -it goblog goblog restore /data/xxx.tar.gz  # 命令行恢复
+podman exec goblog goblog files list                    # 其他命令同理：files、trash……
+```
+
+镜像自带健康检查（每 30 秒访问一次 `/healthz`），`podman ps` 里能看到 `healthy`。
+
+**升级**：拉取新镜像，用同样的参数重建容器，数据都在 `/mnt/goblog` 里不受影响：
+
+```sh
+podman pull ghcr.io/你的用户名/goblog:latest
+podman rm -f goblog
+podman run -d --name goblog --restart=always --network host -v /mnt/goblog:/data ghcr.io/你的用户名/goblog:latest
+```
+
+**开机自启**：rootless Podman 的 `--restart=always` 只管容器意外退出后的重启；系统重启后，用你启动其他容器的方式把它也启动起来即可（`podman start goblog`）。
+
+### 从二进制版搬到容器
+
+1. 在原来的博客后台“备份”页面点“直接下载”一份**完整备份**（或者 `goblog backup full.tar.gz`），然后停掉旧服务：
+   `rc-service goblog stop && rc-update del goblog`。
+2. 按上面的方法启动容器，用白名单邮箱登录后台。
+3. 后台“备份”页面 → “从文件恢复”，选第 1 步的备份文件。文章、分类、附件、站点设置（含头像、自定义代码）都会恢复。
+   也可以把备份文件放进 `/mnt/goblog`，执行 `podman exec -it goblog goblog restore /data/full.tar.gz -y`。
+
+旧的 `goblog.conf` 不用搬：容器会用环境变量生成新的，SMTP 密码用新的密钥重新加密。
+
+`/mnt/goblog` 里的文件：`goblog.conf`（配置）、`secret.key`（加密 SMTP 密码的密钥，不要外传）、`blog.db*`（数据库）、`uploads/`（附件）、
+`trash/`（回收站）、`backups/`（服务器上的备份）。**整个目录**就是博客的全部数据。
+
+### 自己编译镜像
+
+```sh
+podman build -t goblog .                 # 在项目目录里
+podman build --build-arg VERSION=v1.2.3 -t goblog:v1.2.3 .
+```
+
+---
+
+## 三、快速开始
 
 ```sh
 tar -xzf goblog-linux-x64.tar.gz
@@ -116,7 +244,7 @@ vi goblog.conf          # 填写 SMTP 发信服务器和邮箱白名单（见下
 
 ---
 
-## 三、配置文件 goblog.conf
+## 四、配置文件 goblog.conf
 
 ```ini
 [server]
@@ -164,7 +292,7 @@ session_days = 7            # 登录保持天数：期间有访问就自动续�
 
 ---
 
-## 四、在 Alpine 上安装为系统服务（开机自启）
+## 五、在 Alpine 上安装为系统服务（开机自启）
 
 把 `goblog` 和本项目的 `deploy/` 目录传到服务器，然后：
 
@@ -234,7 +362,7 @@ server {
 
 ---
 
-## 五、写作与编辑器
+## 六、写作与编辑器
 
 编辑器分三块：
 
@@ -264,7 +392,7 @@ server {
 
 ---
 
-## 六、附件
+## 七、附件
 
 - 写文章时点“上传并插入”，或者直接把文件拖进 / 粘贴到编辑框：图片插入为图片，其他文件插入为带图标的下载卡片。
 - 已经上传过的文件，点“从附件库插入”挑选即可：可以搜索文件名、按类型筛选，点选多个后按选择顺序插入到光标处（双击某个文件直接插入）。
@@ -306,7 +434,7 @@ server {
 ./goblog trash empty              # 清空回收站
 ```
 
-## 七、导出 PDF
+## 八、导出 PDF
 
 - **多篇**：在“写作台 → 全部内容”勾选文章（可以全选，按住 Shift 可以连选一段），点“**导出 PDF**”直接下载。
 - **单篇**：在列表里只勾选这一篇，再点“导出 PDF”。导出 PDF 只在勾选后弹出的批量操作条里，文章页、编辑页和列表的每一行都不放按钮。
@@ -317,7 +445,7 @@ server {
 - PDF 由服务器直接生成，不依赖浏览器，也不需要在服务器上安装字体。程序里内置了思源黑体（Noto Sans CJK SC）的常用简繁汉字子集（约 1 万字），每份 PDF 只嵌入用到的字，文件很小。极少见的生僻字和 emoji 会显示为方框。
 - 图片只嵌入本站上传的 JPG、PNG、GIF；外部图片和 WebP、SVG 会显示为一行可点击的“[图片]”链接。
 
-## 八、评论
+## 九、评论
 
 - **怎么评论**：文章底部有评论框，访客填昵称和内容就能发表，邮箱（不公开）和网址可不填；昵称、邮箱、网址会记在访客自己的浏览器里，下次不用再填。点某条评论下的“回复”就能回复它，回复都挂在同一楼下面。
 - **评论方式**（站点设置 → 评论）：
@@ -332,7 +460,7 @@ server {
 - 头像用昵称首字和固定颜色生成，不请求任何外部服务；博主用站点头像。
 - 评论包含在备份里；文章彻底删除时评论一起删除。
 
-## 九、自定义代码
+## 十、自定义代码
 
 “站点设置 → 自定义代码”有两栏：
 
@@ -346,7 +474,7 @@ server {
 - 每栏最多 200 KB，备份里也包含它们。
 - 脚本会在你的网站上运行，请只粘贴可信的代码。
 
-## 十、数据、备份与恢复
+## 十一、数据、备份与恢复
 
 数据目录里的文件：
 

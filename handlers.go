@@ -1648,7 +1648,8 @@ func (a *App) logRequests(next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
 		next.ServeHTTP(rec, r)
-		if !strings.HasPrefix(r.URL.Path, "/static/") {
+		// 静态文件和容器每 30 秒一次的健康检查（正常时）不记日志
+		if !strings.HasPrefix(r.URL.Path, "/static/") && !(r.URL.Path == "/healthz" && rec.status == 200) {
 			log.Printf("%s %s %d %s %s", r.Method, r.URL.RequestURI(), rec.status, time.Since(start).Round(time.Millisecond), a.clientIP(r))
 		}
 	})

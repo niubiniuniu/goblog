@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  packages: write   # 推送容器镜像到 GitHub 的 ghcr.io
 
 jobs:
   build:
@@ -93,6 +94,100 @@ jobs:
           path: |
             dist/goblog-linux-${{ matrix.name }}.tar.gz
             dist/goblog-linux-${{ matrix.name }}.tar.gz.sha256
+
+  # ---------- 容器镜像：amd64 + arm64，推送到 ghcr.io/<你的用户名>/goblog ----------
+  docker:
+    name: 容器镜像
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 准备 arm64 模拟环境
+        uses: docker/setup-qemu-action@v3
+
+      - name: 准备 buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 版本号
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+
+      - name: 镜像标签
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/goblog
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=GoBlog
+            org.opencontainers.image.description=单文件博客系统（邮箱验证码登录、SQLite）
+
+      - name: 先编译一份 amd64 镜像试运行
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: goblog:test
+          build-args: VERSION=${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 试运行（环境变量生成配置、健康检查、备份、命令行）
+        run: |
+          mkdir -p /tmp/blog
+          docker run -d --name t -p 18080:8080 -v /tmp/blog:/data \
+            -e GOBLOG_ADMIN_EMAILS=admin@example.com \
+            -e GOBLOG_SMTP_HOST=smtp.example.com -e GOBLOG_SMTP_USERNAME=blog@example.com \
+            -e GOBLOG_SMTP_PASSWORD=test-password goblog:test
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then break; fi
+            sleep 1
+          done
+          echo
+          curl -fsS http://127.0.0.1:18080/login | grep -q "发送验证码"
+          docker exec t goblog healthcheck
+          docker exec t goblog version
+          docker exec t goblog backup /data/test.tar.gz
+          docker exec t goblog files list
+          test -f /tmp/blog/goblog.conf && test -f /tmp/blog/blog.db && test -f /tmp/blog/test.tar.gz
+          # 密码已经加密，不能是明文
+          if sudo grep -q "test-password" /tmp/blog/goblog.conf; then echo "SMTP 密码没有加密"; exit 1; fi
+          sudo grep -q "^password = enc:" /tmp/blog/goblog.conf
+          docker restart t
+          sleep 3
+          curl -fsS http://127.0.0.1:18080/healthz && echo
+          docker logs t
+          docker rm -f t
+
+      - name: 登录 ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 编译并推送 amd64 + arm64 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   release:
     name: 发布 Release
