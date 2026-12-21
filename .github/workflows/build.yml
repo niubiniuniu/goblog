@@ -144,8 +144,10 @@ jobs:
 
       - name: 试运行（环境变量生成配置、健康检查、备份、命令行）
         run: |
+          # 任何一步失败时，把容器日志打出来方便排查
+          trap 'echo "---- 容器日志 ----"; docker logs goblog-test 2>&1 || true' ERR
           mkdir -p /tmp/blog
-          docker run -d --name t -p 18080:8080 -v /tmp/blog:/data \
+          docker run -d --name goblog-test -p 18080:8080 -v /tmp/blog:/data \
             -e GOBLOG_ADMIN_EMAILS=admin@example.com \
             -e GOBLOG_SMTP_HOST=smtp.example.com -e GOBLOG_SMTP_USERNAME=blog@example.com \
             -e GOBLOG_SMTP_PASSWORD=test-password goblog:test
@@ -155,19 +157,19 @@ jobs:
           done
           echo
           curl -fsS http://127.0.0.1:18080/login | grep -q "发送验证码"
-          docker exec t goblog healthcheck
-          docker exec t goblog version
-          docker exec t goblog backup /data/test.tar.gz
-          docker exec t goblog files list
+          docker exec goblog-test goblog healthcheck
+          docker exec goblog-test goblog version
+          docker exec goblog-test goblog backup /data/test.tar.gz
+          docker exec goblog-test goblog files list
           test -f /tmp/blog/goblog.conf && test -f /tmp/blog/blog.db && test -f /tmp/blog/test.tar.gz
           # 密码已经加密，不能是明文
           if sudo grep -q "test-password" /tmp/blog/goblog.conf; then echo "SMTP 密码没有加密"; exit 1; fi
           sudo grep -q "^password = enc:" /tmp/blog/goblog.conf
-          docker restart t
+          docker restart goblog-test
           sleep 3
           curl -fsS http://127.0.0.1:18080/healthz && echo
-          docker logs t
-          docker rm -f t
+          docker logs goblog-test
+          docker rm -f goblog-test
 
       - name: 登录 ghcr.io
         if: github.event_name != 'pull_request'
