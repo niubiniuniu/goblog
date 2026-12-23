@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -99,8 +100,11 @@ func sqliteDSN(path string) string {
 
 // OpenStore 打开（必要时创建）数据目录下的 blog.db。
 // 如果发现旧版本留下的 blog.json，会自动导入。
-func OpenStore(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+func OpenStore(dir string) (*Store, error) { return openStore(dir, true) }
+
+// openStore 的 keepOld 表示升级旧数据库之前先留一份备份。
+func openStore(dir string, keepOld bool) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, "blog.db")
@@ -115,7 +119,19 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("打开数据库 %s 失败: %w", path, err)
 	}
+	// 里面有登录会话和非公开文章，只允许运行博客的用户读
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if fi, err := os.Stat(path + suffix); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(path+suffix, 0o600)
+		}
+	}
 	s := &Store{db: db, path: path}
+	if keepOld {
+		if err := s.backupBeforeUpgrade(dir); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("升级数据库前自动备份失败，没有升级（请检查磁盘空间和目录权限）: %w", err)
+		}
+	}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("初始化数据库失败: %w", err)
@@ -231,6 +247,44 @@ var migrations = []string{
 	CREATE INDEX idx_attachments_sha ON attachments (sha256, size);`,
 	// v9：附件可以单独设为非公开（登录后才能打开）
 	`ALTER TABLE attachments ADD COLUMN private INTEGER NOT NULL DEFAULT 0;`,
+	// v10：文章历史记录
+	`CREATE TABLE revisions (
+		id       INTEGER PRIMARY KEY AUTOINCREMENT,
+		post_id  INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+		seq      INTEGER NOT NULL,
+		title    TEXT    NOT NULL,
+		content  TEXT    NOT NULL,
+		tags     TEXT    NOT NULL DEFAULT '',
+		saved_at INTEGER NOT NULL,
+		added    INTEGER NOT NULL DEFAULT 0,
+		removed  INTEGER NOT NULL DEFAULT 0,
+		from_seq INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX idx_revisions_post ON revisions (post_id, id);`,
+}
+
+// backupBeforeUpgrade 新版程序第一次打开旧数据库时，先把旧数据库存一份到 backups/，
+// 升级出了问题可以恢复回来。新建的数据库、不需要升级的都跳过。
+func (s *Store) backupBeforeUpgrade(dir string) error {
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v == 0 || v >= len(migrations) {
+		return nil
+	}
+	bdir := backupsDir(dir)
+	if err := os.MkdirAll(bdir, 0o750); err != nil {
+		return err
+	}
+	dst := filepath.Join(bdir, upgradePrefix+time.Now().Format("20060102-150405.000")+".db")
+	if err := s.BackupTo(dst); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	pruneSafetyBackups(bdir, upgradePrefix)
+	log.Printf("数据库需要从 v%d 升级到 v%d，已先备份到 %s", v, len(migrations), dst)
+	return nil
 }
 
 func (s *Store) migrate() error {
@@ -638,7 +692,10 @@ func uniqueSlug(tx *sql.Tx, base string, id int) (string, error) {
 }
 
 // SavePost 新建（ID 为 0）或更新文章，返回保存后的结果。
-func (s *Store) SavePost(in Post) (Post, error) {
+func (s *Store) SavePost(in Post) (Post, error) { return s.savePost(in, 0) }
+
+// savePost 保存文章并记录历史版本。fromSeq 大于 0 表示内容是从第几版恢复来的。
+func (s *Store) savePost(in Post, fromSeq int) (Post, error) {
 	defer s.postsGen.Add(1)
 	htmlStr, summary := renderPost(in.Content)
 	now := time.Now()
@@ -655,7 +712,7 @@ func (s *Store) SavePost(in Post) (Post, error) {
 		slug, title, content, tags string
 		draft, isPage              bool
 		category                   int
-		edited                     int64
+		edited, updated            int64
 	}
 	existing := false
 	if in.ID == 0 {
@@ -675,9 +732,9 @@ func (s *Store) SavePost(in Post) (Post, error) {
 		in.ID = int(id)
 	} else {
 		var created int64
-		err := tx.QueryRow(`SELECT created_at, slug, title, content, draft, is_page, COALESCE(category_id, 0), edited_at,
+		err := tx.QueryRow(`SELECT created_at, slug, title, content, draft, is_page, COALESCE(category_id, 0), edited_at, updated_at,
 			COALESCE((SELECT group_concat(tag, char(10)) FROM (SELECT tag FROM post_tags WHERE post_id = ? ORDER BY pos)), '')
-			FROM posts WHERE id = ?`, in.ID, in.ID).Scan(&created, &old.slug, &old.title, &old.content, &old.draft, &old.isPage, &old.category, &old.edited, &old.tags)
+			FROM posts WHERE id = ?`, in.ID, in.ID).Scan(&created, &old.slug, &old.title, &old.content, &old.draft, &old.isPage, &old.category, &old.edited, &old.updated, &old.tags)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Post{}, ErrNotFound
 		}
@@ -725,6 +782,14 @@ func (s *Store) SavePost(in Post) (Post, error) {
 		return Post{}, err
 	}
 	if err := writeTags(tx, in.ID, in.Tags); err != nil {
+		return Post{}, err
+	}
+	var before *Revision
+	if existing {
+		before = &Revision{Title: old.title, Content: old.content, tagsText: old.tags, SavedAt: time.Unix(old.updated, 0)}
+	}
+	if err := recordRevision(tx, in.ID, before, Revision{Title: in.Title, Content: in.Content,
+		tagsText: strings.Join(in.Tags, "\n"), SavedAt: now, FromSeq: fromSeq}); err != nil {
 		return Post{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -827,8 +892,11 @@ func (s *Store) BackupTo(dst string) error {
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("目标文件 %s 已存在", dst)
 	}
-	_, err := s.db.Exec(`VACUUM INTO ?`, dst)
-	return err
+	if _, err := s.db.Exec(`VACUUM INTO ?`, dst); err != nil {
+		return err
+	}
+	_ = os.Chmod(dst, 0o600) // 里面有登录会话等信息
+	return nil
 }
 
 // ---------- 工具函数 ----------

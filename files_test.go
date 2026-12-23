@@ -248,7 +248,10 @@ func TestFilesLiveUpdateAndCLI(t *testing.T) {
 	if err := cmdFiles(&cfg, []string{"delete", strconv.Itoa(zipID), "-y"}); err != nil {
 		t.Fatal(err)
 	}
-	ev := readEvent(t, rd, 4*time.Second) // 轮询间隔 2 秒
+	ev := readEvent(t, rd, 4*time.Second)                   // 轮询间隔 2 秒
+	for i := 0; i < 3 && ev.Version == first.Version; i++ { // 前面上传的通知可能晚到一步
+		ev = readEvent(t, rd, 4*time.Second)
+	}
 	if ev.Version <= first.Version || ev.Source != "cli" || !strings.Contains(ev.Message, "b.zip") {
 		t.Errorf("命令行删除后应推送: %+v", ev)
 	}

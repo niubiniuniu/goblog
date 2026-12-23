@@ -48,6 +48,8 @@ type App struct {
 
 	// sendMail 默认通过 SMTP 发信（测试时可以替换）
 	sendMail func(cfg *Config, to, subject, body string) error
+	// background 在后台执行（测试时换成同步执行）
+	background func(func())
 }
 
 func (a *App) cfg() *Config { return a.config.Load() }
@@ -77,8 +79,11 @@ type PostForm struct {
 	Title, Slug, Content, Tags, Date    string
 	Draft, IsPage, Private, CommentsOff bool
 	CategoryID                          int
+	Versions                            int    // 历史版本数
 	Link                                string // 带域名的完整地址（编辑页“更多设置”里显示）
 	ViewURL                             string
+	JustSaved                           bool  // 刚刚保存成功跳转过来的：浏览器里的草稿可以删掉了
+	SavedAt                             int64 // 服务器上最近一次保存的时间，用来判断浏览器里的草稿是不是过时了
 }
 
 // DeviceView 是“登录设备”列表里的一行。
@@ -128,6 +133,7 @@ type PageData struct {
 	Form         *PostForm
 	Status       int
 	LoginNext    string // 需要登录才能看的页面：登录后回到这里
+	LoginText    string // 登录按钮上的字，留空为“登录后查看”
 	Message      string
 	StatPosts    int
 	StatDrafts   int
@@ -153,6 +159,7 @@ type PageData struct {
 	TrashFiles      int
 	TrashDays       int
 	Backups         *BackupPage
+	History         *HistoryPage
 	BackupHighlight string
 	SessionDays     int
 	Undo            *UndoAction // 刚删除的内容，提示里带“撤销”
@@ -195,6 +202,8 @@ var flashMessages = map[string]string{
 	"avatar":          "头像已更新。",
 	"avatar_removed":  "已改回默认头像。",
 	"restored":        "已从备份恢复。恢复前的数据库已自动保存，在下面的列表里（“恢复前自动保存”），需要时可以再恢复回去。",
+	"rev_restored":    "已恢复到旧版本。恢复前的内容还在“历史记录”里，需要时可以再恢复回来。",
+	"rev_cleared":     "旧版本已清除，只保留了当前内容。",
 	"backup_created":  "备份完成，已保存在服务器上，可以在下面的列表里下载。",
 	"backup_deleted":  "备份已删除。",
 	"backup_schedule": "自动备份设置已保存。",
@@ -210,13 +219,14 @@ var flashMessages = map[string]string{
 
 func NewApp(store *Store, cfg *Config) (*App, error) {
 	a := &App{
-		store:     store,
-		dataDir:   cfg.DataDir,
-		uploadDir: filepath.Join(cfg.DataDir, "uploads"),
-		trashDir:  filepath.Join(cfg.DataDir, "trash"),
-		limiter:   newLoginLimiter(),
-		otp:       newOTPManager(),
-		assetVer:  version,
+		store:      store,
+		dataDir:    cfg.DataDir,
+		uploadDir:  filepath.Join(cfg.DataDir, "uploads"),
+		trashDir:   filepath.Join(cfg.DataDir, "trash"),
+		limiter:    newLoginLimiter(),
+		otp:        newOTPManager(),
+		assetVer:   version,
+		background: func(f func()) { go f() },
 		sendMail: func(c *Config, to, subject, body string) error {
 			return NewMailer(c.SMTP).Send(to, subject, body)
 		},
@@ -282,7 +292,7 @@ func (a *App) loadTemplates() error {
 	a.pages = map[string]*template.Template{}
 	names := []string{"index.html", "post.html", "tags.html", "archive.html", "login.html",
 		"admin.html", "edit.html", "settings.html", "error.html", "categories.html",
-		"admin_categories.html", "devices.html", "files.html", "trash.html", "comments.html", "backups.html"}
+		"admin_categories.html", "devices.html", "files.html", "trash.html", "comments.html", "backups.html", "history.html"}
 	for _, n := range names {
 		t, err := template.New(n).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+n)
 		if err != nil {
@@ -305,7 +315,16 @@ func (a *App) render(w http.ResponseWriter, status int, name string, d *PageData
 		http.Error(w, "页面渲染出错", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Add("Vary", "Cookie") // 同一个地址，登录前后看到的不一样
+	if h.Get("Cache-Control") == "" {
+		if d.LoggedIn { // 可能含有非公开内容，浏览器和 CDN 都不要留
+			h.Set("Cache-Control", "private, no-store")
+		} else {
+			h.Set("Cache-Control", "no-cache")
+		}
+	}
 	w.WriteHeader(status)
 	_, _ = buf.WriteTo(w)
 }
@@ -741,7 +760,7 @@ func (a *App) handleFeed(w http.ResponseWriter, r *http.Request) {
 			Title: p.Title, Link: link, GUID: link,
 			PubDate:     p.CreatedAt.Format(time.RFC1123Z),
 			Categories:  p.Tags,
-			Description: p.HTML,
+			Description: absoluteURLs(p.HTML, base),
 		})
 	}
 	w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
@@ -749,6 +768,13 @@ func (a *App) handleFeed(w http.ResponseWriter, r *http.Request) {
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
 	_ = enc.Encode(feed)
+}
+
+var rootURLRe = regexp.MustCompile(`( (?:src|href|poster)=")/([^/"])`)
+
+// absoluteURLs 给正文里的站内地址（/uploads/…、/post/…）补上域名：RSS 阅读器不认识相对地址。
+func absoluteURLs(html, base string) string {
+	return rootURLRe.ReplaceAllString(html, "${1}"+strings.ReplaceAll(base, "$", "$$")+"/${2}")
 }
 
 func (a *App) handleSitemap(w http.ResponseWriter, r *http.Request) {
@@ -777,11 +803,14 @@ func (a *App) handleRobots(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 邮箱验证码登录 ----------
 
+// safeNext 只允许跳转到本站的地址。浏览器会忽略网址里的制表符和换行，并把 \ 当成 /，
+// 所以 "/<制表符>/evil.com" 这种也要挡住。
 func safeNext(next string) string {
-	if strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") && !strings.HasPrefix(next, "/\\") {
-		return next
+	bad := strings.ContainsFunc(next, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' })
+	if bad || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		return "/admin"
 	}
-	return "/admin"
+	return next
 }
 
 func (a *App) loginPage(r *http.Request) *PageData {
@@ -859,19 +888,21 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 			cfgCopy.SMTP.FromName = site
 		}
 		subject := fmt.Sprintf("【%s】登录验证码 %s", site, code)
-		if err := a.sendMail(&cfgCopy, email, subject, codeMailBody(site, code, cfg.CodeTTL, ip)); err != nil {
-			a.otp.revoke(email)
-			log.Printf("发送验证码到 %s 失败: %v", email, err)
-			d.Error = "验证码发送失败，请稍后再试（具体原因请查看服务器日志）。"
-			a.render(w, http.StatusBadGateway, "login.html", d)
-			return
-		}
-		log.Printf("已发送登录验证码到 %s（IP %s）", email, ip)
+		body := codeMailBody(site, code, cfg.CodeTTL, ip)
+		// 在后台发信、页面立即返回：否则白名单里的邮箱会明显慢几秒，等于告诉别人哪个是管理员邮箱
+		a.background(func() {
+			if err := a.sendMail(&cfgCopy, email, subject, body); err != nil {
+				a.otp.revoke(email)
+				log.Printf("发送验证码到 %s 失败: %v", email, err)
+				return
+			}
+			log.Printf("已发送登录验证码到 %s（IP %s）", email, ip)
+		})
 	} else {
 		log.Printf("非白名单邮箱请求验证码，已忽略: %s（IP %s）", email, ip)
 	}
 	d.Step = "code"
-	d.Notice = fmt.Sprintf("如果该邮箱在白名单中，验证码已经发出，请查收（%d 分钟内有效，也看看垃圾邮件箱）。", int(cfg.CodeTTL.Minutes()))
+	d.Notice = fmt.Sprintf("如果该邮箱在白名单中，验证码已经发出，请查收（%d 分钟内有效，也看看垃圾邮件箱）。一直收不到的话，发信失败的原因在服务器日志里。", int(cfg.CodeTTL.Minutes()))
 	a.render(w, http.StatusOK, "login.html", d)
 }
 
@@ -976,7 +1007,7 @@ func (a *App) admin(h http.HandlerFunc) http.HandlerFunc {
 				http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 				return
 			}
-			http.Error(w, "未登录或登录已过期，请重新登录。", http.StatusUnauthorized)
+			a.expiredPage(w, r, http.StatusUnauthorized, "登录已过期", "未登录或登录已过期，请重新登录。")
 			return
 		}
 		if r.Method == http.MethodPost {
@@ -998,12 +1029,34 @@ func (a *App) admin(h http.HandlerFunc) http.HandlerFunc {
 			}
 			want := a.csrfToken(sess)
 			if want == "" || !hmac.Equal([]byte(tok), []byte(want)) {
-				http.Error(w, "安全校验失败（CSRF），请刷新页面后重试。", http.StatusForbidden)
+				a.expiredPage(w, r, http.StatusForbidden, "页面已过期", "安全校验失败（CSRF），请刷新页面后重试。")
 				return
 			}
 		}
 		h(w, r)
 	}
+}
+
+// expiredPage 提交时登录已经失效（或者重新登录过，旧页面作废了）。
+// 在页面上提交的给一个能继续的页面；脚本发的请求只回一行文字。
+func (a *App) expiredPage(w http.ResponseWriter, r *http.Request, code int, title, msg string) {
+	if !isNavigation(r) {
+		http.Error(w, msg, code)
+		return
+	}
+	d := a.base(r)
+	d.Title = title
+	d.Status = code
+	d.Message = msg
+	d.LoginNext, d.LoginText = "/admin", "重新登录"
+	if r.URL.Path == "/admin/new" || strings.HasPrefix(r.URL.Path, "/admin/edit/") {
+		d.LoginNext = r.URL.Path
+		d.Message = "刚才的内容没有提交到服务器，不过已经自动保存在这个浏览器里，回到编辑页会自动恢复。"
+	}
+	if d.LoggedIn {
+		d.LoginText = "返回继续"
+	}
+	a.render(w, code, "error.html", d)
 }
 
 func (a *App) adminBase(r *http.Request) *PageData {
@@ -1093,7 +1146,7 @@ func (a *App) handleNewForm(w http.ResponseWriter, r *http.Request) {
 
 func formFromPost(p Post) *PostForm {
 	return &PostForm{
-		ID: p.ID, Title: p.Title, Slug: p.Slug, Content: p.Content,
+		ID: p.ID, Title: p.Title, Slug: p.Slug, Content: p.Content, SavedAt: p.UpdatedAt.Unix(),
 		Tags: strings.Join(p.Tags, ", "), Date: p.CreatedAt.Local().Format("2006-01-02T15:04"),
 		Draft: p.Draft, IsPage: p.IsPage, Private: p.Private, CommentsOff: p.CommentsOff, CategoryID: p.CategoryID, ViewURL: postURL(p),
 	}
@@ -1113,15 +1166,19 @@ func (a *App) handleEditForm(w http.ResponseWriter, r *http.Request) {
 	d.Title = "编辑：" + p.Title
 	d.Form = formFromPost(p)
 	d.Form.Link = a.baseURL(r) + postURL(p)
+	d.Form.Versions = a.store.RevisionCount(p.ID)
+	d.Form.JustSaved = r.URL.Query().Get("ok") == "saved"
 	d.Categories, _ = a.store.Categories()
 	a.render(w, http.StatusOK, "edit.html", d)
 }
 
 func (a *App) handleSave(w http.ResponseWriter, r *http.Request) {
 	id := 0
+	var old Post
 	if s := r.PathValue("id"); s != "" {
+		var err error
 		id, _ = strconv.Atoi(s)
-		if _, err := a.store.PostByID(id); err != nil {
+		if old, err = a.store.PostByID(id); err != nil {
 			a.notFound(w, r)
 			return
 		}
@@ -1143,6 +1200,10 @@ func (a *App) handleSave(w http.ResponseWriter, r *http.Request) {
 		d := a.adminBase(r)
 		d.Title = "编辑"
 		d.Form = f
+		if id > 0 {
+			f.ViewURL, f.Link, f.SavedAt = postURL(old), a.baseURL(r)+postURL(old), old.UpdatedAt.Unix()
+			f.Versions = a.store.RevisionCount(id)
+		}
 		d.Categories, _ = a.store.Categories()
 		d.Error = msg
 		a.render(w, http.StatusBadRequest, "edit.html", d)
@@ -1357,9 +1418,27 @@ func (a *App) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	extendDeadline(w, 2*time.Hour)
-	if err := writeBackup(w, a.store, a.dataDir, a.uploadDir, withFiles); err != nil {
+	cw := &countWriter{w: w}
+	if err := writeBackup(cw, a.store, a.dataDir, a.uploadDir, withFiles); err != nil {
 		log.Printf("生成备份失败: %v", err)
+		if cw.n > 0 {
+			// 已经发出去一部分：直接断开连接，让浏览器显示下载失败，而不是留下一个残缺的备份
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Del("Content-Disposition")
+		a.errorPage(w, r, http.StatusInternalServerError, "生成备份失败，请查看服务器日志。")
 	}
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // handleRestore 上传备份文件并恢复。上传是流式写到磁盘的，不占内存。
@@ -1379,6 +1458,9 @@ func (a *App) handleRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.restoreMu.Unlock()
+	// 备份文件可能有几个 GB，不能受默认 2 分钟的读写时限限制
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Hour))
+	extendDeadline(w, 3*time.Hour)
 
 	sess, _ := a.session(r)
 	want := a.csrfToken(sess)
@@ -1606,6 +1688,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /admin/settings", a.admin(a.handleSettingsForm))
 	mux.HandleFunc("POST /admin/settings", a.admin(a.handleSettings))
 	mux.HandleFunc("POST /admin/backup", a.admin(a.handleBackup))
+	mux.HandleFunc("GET /admin/history/{id}", a.admin(a.handleHistory))
+	mux.HandleFunc("POST /admin/history/{id}/clear", a.admin(a.handleHistoryClear))
+	mux.HandleFunc("POST /admin/history/{id}/{rev}/restore", a.admin(a.handleHistoryRestore))
 	mux.HandleFunc("GET /admin/backups", a.admin(a.handleBackupsPage))
 	mux.HandleFunc("POST /admin/backups/create", a.admin(a.handleBackupCreate))
 	mux.HandleFunc("POST /admin/backups/schedule", a.admin(a.handleBackupSchedule))

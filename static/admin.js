@@ -183,6 +183,12 @@
   // 上传完成后的提示文字（含秒传）
   function uploadSummary(res) {
     if (!res.length) return '';
+    var hidden = res.filter(function (r) { return r.private; }).length;
+    var text = uploadText(res);
+    if (hidden) text += '。注意：' + (res.length > 1 ? '其中 ' + hidden + ' 个' : '它') + '是非公开附件，访客看不到；要公开请到附件页设置';
+    return text;
+  }
+  function uploadText(res) {
     var dup = res.filter(function (r) { return r.dup; });
     if (res.length === 1) {
       var r = res[0], local = r.localName || r.name;
@@ -794,7 +800,7 @@
     uploadAll(files, uploadStatus).then(function (res) {
       if (!res.length) return;
       var dup = res.some(function (r) { return r.dup; });
-      toast(uploadSummary(res), 'success', dup ? 4500 : 2500);
+      toast(uploadSummary(res), 'success', res.some(function (r) { return r.private; }) ? 9000 : dup ? 4500 : 2500);
       refresh().then(function () {
         // 秒传的文件是列表里已有的那一行：高亮并滚动过去
         var first = null;

@@ -1,20 +1,77 @@
 package main
 
 import (
+	"log"
 	"net/http"
-	"regexp"
+	"net/url"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // 非公开文章：只有登录后才能看到。它引用的附件（只被非公开文章、草稿或回收站里的文章引用时）
 // 也只有登录后才能打开；同时被公开文章引用的附件照常公开。
 
-var uploadRefRe = regexp.MustCompile(`/uploads/([A-Za-z0-9_\-./%]+)`)
+// uploadPathsIn 找出正文里引用的附件路径（相对 uploads/）。
+//
+// 手动放进 uploads 的文件可以叫任何名字（中文、空格、括号……），光看正文没法确定文件名到哪里结束，
+// 所以在每个可能的结束位置都记一次；多记的不对应任何文件，没有影响。写成 %E5%90… 的也会解码后再记一次。
+func uploadPathsIn(content string) map[string]bool {
+	const prefix, maxLen = "/uploads/", 600
+	out := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		out[p] = true
+		if t := strings.TrimRight(p, "."); t != "" {
+			out[t] = true
+		}
+		if strings.Contains(p, "%") {
+			if u, err := url.PathUnescape(p); err == nil {
+				out[u] = true
+			}
+		}
+	}
+	for {
+		i := strings.Index(content, prefix)
+		if i < 0 {
+			return out
+		}
+		content = content[i+len(prefix):]
+		rest := content
+		if j := strings.IndexByte(rest, '\n'); j >= 0 {
+			rest = rest[:j]
+		}
+		if j := strings.Index(rest, prefix); j >= 0 {
+			rest = rest[:j]
+		}
+		ascii := true // 还在开头那段纯英文数字里
+		end := len(rest)
+		for j, r := range rest {
+			if j > maxLen {
+				end = j
+				break
+			}
+			if r < 0x80 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./%", r)) {
+				continue
+			}
+			if ascii || !(unicode.IsLetter(r) || unicode.IsDigit(r)) {
+				add(rest[:j])
+			}
+			ascii = false
+		}
+		add(rest[:end])
+	}
+}
 
 // uploadRefs 统计附件被哪些文章引用：pub 是被公开文章引用的，hidden 是只被非公开文章、草稿或回收站里的文章引用的。
 func (s *Store) uploadRefs() (pub, hidden map[string]bool, err error) {
-	rows, err := s.db.Query(`SELECT content, draft = 0 AND private = 0 AND deleted_at = 0 FROM posts WHERE instr(content, '/uploads/') > 0`)
+	rows, err := s.db.Query(`SELECT content, draft = 0 AND private = 0 AND deleted_at = 0 FROM posts WHERE instr(content, '/uploads/') > 0
+		UNION ALL
+		-- 非公开文章、草稿的旧版本里用过的附件也不对外公开
+		SELECT r.content, 0 FROM revisions r JOIN posts p ON p.id = r.post_id
+		WHERE (p.draft = 1 OR p.private = 1) AND instr(r.content, '/uploads/') > 0`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -26,8 +83,7 @@ func (s *Store) uploadRefs() (pub, hidden map[string]bool, err error) {
 		if err := rows.Scan(&content, &public); err != nil {
 			return nil, nil, err
 		}
-		for _, m := range uploadRefRe.FindAllStringSubmatch(content, -1) {
-			p := strings.TrimRight(m[1], ".")
+		for p := range uploadPathsIn(content) {
 			if public {
 				pub[p] = true
 			} else {
@@ -39,6 +95,26 @@ func (s *Store) uploadRefs() (pub, hidden map[string]bool, err error) {
 		delete(hidden, p)
 	}
 	return pub, hidden, rows.Err()
+}
+
+// uploadRefCounts 返回每个附件路径被多少篇文章引用（回收站里的不算）。
+func (s *Store) uploadRefCounts() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT content FROM posts WHERE deleted_at = 0 AND instr(content, '/uploads/') > 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	n := map[string]int{}
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return nil, err
+		}
+		for p := range uploadPathsIn(content) {
+			n[p]++
+		}
+	}
+	return n, rows.Err()
 }
 
 // protectedUploads 返回需要登录才能打开的附件路径（相对 uploads/）：
@@ -102,7 +178,9 @@ func (a *App) uploadProtected(rel string) bool {
 	if g.set == nil || g.gen != gen {
 		set, err := a.store.protectedUploads()
 		if err != nil {
-			return false
+			// 查不出来就当作需要登录，宁可暂时打不开，也不能把非公开附件放出去
+			log.Printf("判断附件是否公开失败，暂时要求登录: %v", err)
+			return true
 		}
 		g.set, g.gen = set, gen
 	}

@@ -55,7 +55,7 @@
           <span>{{.SizeText}}</span>
           <time datetime="{{iso .CreatedAt}}">{{datetime .CreatedAt}}</time>
           {{if .Private}}<span class="state state-private" title="访客打不开，登录后才能查看"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg> 非公开</span>{{else if .AutoPrivate}}<span class="state state-private state-soft" title="只被非公开文章或草稿引用，访客同样打不开；被公开文章用到后自动公开"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg> 随文章非公开</span>{{end}}
-          {{if .Refs}}<span class="state state-pub">{{.Refs}} 篇文章在用</span>{{else}}<span class="state state-draft">未被引用</span>{{end}}
+          {{if .Refs}}<span class="state state-pub">{{.Refs}} 篇文章在用</span>{{else if .InHistory}}<span class="state state-draft" title="现在没有文章用它，但文章的历史版本里有；删除后恢复那个版本会缺少这个文件">仅历史版本在用</span>{{else}}<span class="state state-draft">未被引用</span>{{end}}
           {{if and .Private .PublicRefs}}<span class="state state-warn" title="公开文章里引用了它，访客在那些文章里会看不到">公开文章在用，访客看不到</span>{{end}}
           <span class="f-id">ID {{.ID}}</span>
         </div>

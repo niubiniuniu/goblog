@@ -191,7 +191,9 @@ func (a *App) saveUpload(r io.Reader, origName string) (Attachment, bool, bool, 
 	if ext != "" {
 		disk += "." + ext
 	}
-	fp := filepath.Join(dir, disk)
+	// 先写到 . 开头的临时文件，收完再改名：网页、备份都不会碰到传了一半的文件
+	final := filepath.Join(dir, disk)
+	fp := filepath.Join(dir, uploadTmpPrefix+disk)
 	out, err := os.OpenFile(fp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return Attachment{}, false, false, err
@@ -217,7 +219,14 @@ func (a *App) saveUpload(r io.Reader, origName string) (Attachment, bool, bool, 
 			return reused, true, restored, nil
 		}
 	}
+	if err := os.Rename(fp, final); err != nil {
+		os.Remove(fp)
+		return Attachment{}, false, false, err
+	}
 	at, err := a.store.AddAttachment(Attachment{Path: sub + "/" + disk, Name: name, Size: written, Mime: mimeOf(ext), SHA256: sum})
+	if err != nil {
+		os.Remove(final)
+	}
 	return at, false, false, err
 }
 
@@ -243,6 +252,8 @@ func sniffExt(head []byte) string {
 	return ""
 }
 
+const uploadTmpPrefix = ".uploading-"
+
 type uploadResult struct {
 	ID       int    `json:"id"`
 	Dup      bool   `json:"dup,omitempty"`      // 已经有同样内容的文件，直接用了已有的附件
@@ -251,6 +262,7 @@ type uploadResult struct {
 	Name     string `json:"name"`
 	Size     string `json:"size"`
 	IsImage  bool   `json:"isImage"`
+	Private  bool   `json:"private,omitempty"` // 已有的附件设成了非公开，访客看不到
 	Error    string `json:"error,omitempty"`
 }
 
@@ -365,8 +377,8 @@ func (a *App) handleUploads(w http.ResponseWriter, r *http.Request) {
 
 	ext := fileExt(rel)
 	name := path.Base(rel)
-	if att, err := a.store.AttachmentByPath(rel); err == nil {
-		name = att.Name
+	if n, err := a.store.attachmentName(rel); err == nil {
+		name = n
 	}
 	h := w.Header()
 	h.Set("Content-Type", mimeOf(ext))
@@ -405,6 +417,7 @@ type FileView struct {
 	Link     string // 带域名的完整地址，用于“复制链接”
 
 	AutoPrivate bool // 没手动设为非公开，但只被非公开文章 / 草稿引用，访客同样打不开
+	InHistory   bool // 现在没有文章用它，但历史版本里还有
 	PublicRefs  bool // 有公开文章在用（设为非公开后，访客在这些文章里看不到它）
 }
 
@@ -426,10 +439,12 @@ func (a *App) handleFiles(w http.ResponseWriter, r *http.Request) {
 	d.MaxUploadMB = a.cfg().MaxUploadMB
 	base := a.baseURL(r)
 	pub, hidden, _ := a.store.uploadRefs()
+	hist, _ := a.store.historyUploads()
 	for _, at := range list {
 		v := fileView(at)
 		v.Link = base + at.URL()
 		v.PublicRefs = pub[at.Path]
+		v.InHistory = at.Refs == 0 && hist[at.Path]
 		v.AutoPrivate = !at.Private && hidden[at.Path]
 		d.Files = append(d.Files, v)
 		d.FilesSize += at.Size

@@ -247,17 +247,23 @@ func (s *Store) AddAttachment(a Attachment) (Attachment, error) {
 
 // Attachments 返回所有附件，新上传的在前。
 func (s *Store) Attachments() ([]Attachment, error) {
-	rows, err := s.db.Query(`SELECT ` + attCols + `, ` + attRefs + ` FROM attachments a WHERE a.deleted_at = 0 ORDER BY a.created_at DESC, a.id DESC`)
+	// 引用数一次算好：对每个附件都去搜一遍全部正文的话，文章多了会很慢
+	refs, err := s.uploadRefCounts()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT ` + attCols + ` FROM attachments a WHERE a.deleted_at = 0 ORDER BY a.created_at DESC, a.id DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Attachment
 	for rows.Next() {
-		a, err := scanAttachment(rows, true)
+		a, err := scanAttachment(rows, false)
 		if err != nil {
 			return nil, err
 		}
+		a.Refs = refs[a.Path]
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -276,6 +282,32 @@ func (s *Store) AttachmentByID(id int) (Attachment, error) {
 }
 func (s *Store) AttachmentByPath(p string) (Attachment, error) {
 	return s.attachmentWhere("a.path = ? AND a.deleted_at = 0", strings.TrimPrefix(p, "/uploads/"))
+}
+
+// attachmentName 返回附件的原始文件名。每次打开附件都会用到，所以不统计引用数。
+func (s *Store) attachmentName(p string) (string, error) {
+	var name string
+	err := s.db.QueryRow(`SELECT name FROM attachments WHERE path = ? AND deleted_at = 0`, p).Scan(&name)
+	return name, err
+}
+
+// attachmentStates 返回所有附件的路径，以及是不是在回收站里。
+func (s *Store) attachmentStates() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT path, deleted_at > 0 FROM attachments`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var p string
+		var trashed bool
+		if err := rows.Scan(&p, &trashed); err != nil {
+			return nil, err
+		}
+		out[p] = trashed
+	}
+	return out, rows.Err()
 }
 
 // DeleteAttachment 删除附件的记录和文件。

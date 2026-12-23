@@ -157,6 +157,7 @@ func newTestApp(t *testing.T) (*App, *httptest.Server, *[]sentMail, *sync.Mutex)
 		sent = append(sent, sentMail{to, subject, body})
 		return nil
 	}
+	app.background = func(f func()) { f() }
 	srv := httptest.NewServer(app.routes())
 	t.Cleanup(srv.Close)
 	return app, srv, &sent, &mu

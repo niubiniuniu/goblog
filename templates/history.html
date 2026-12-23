@@ -1,0 +1,79 @@
+{{define "content"}}
+{{template "admintabs" .}}
+{{template "flash" .}}
+{{with .History}}{{$h := .}}{{$base := printf "/admin/history/%d" .Post.ID}}
+<div class="admin-head">
+  <div class="page-head">
+    <h1 class="page-title">历史记录</h1>
+    <p class="page-lead">{{.Post.Title}}</p>
+  </div>
+  <div class="hs-head-actions">
+    {{if gt (len .List) 1}}
+    <form method="post" action="{{$base}}/clear" data-confirm="删除这篇文章的 {{add (len .List) -1}} 个旧版本，只留当前内容？删除后无法找回。" data-confirm-title="清除旧版本" data-confirm-ok="清除" data-danger>
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="btn btn-danger-ghost">清除旧版本</button>
+    </form>
+    {{end}}
+    <a class="btn btn-secondary" href="/admin/edit/{{.Post.ID}}">返回编辑</a>
+  </div>
+</div>
+
+{{if not .List}}
+<div class="card empty"><p>这篇文章还没有历史版本。下次修改并保存后，修改前和修改后的内容都会出现在这里。</p></div>
+{{else}}
+<div class="hs-grid">
+  <nav class="card hs-list" aria-label="版本列表">
+    {{range .List}}
+    <a class="hs-item{{if eq .ID $h.Sel.ID}} is-active{{end}}" href="{{$base}}?v={{.ID}}"{{if eq .ID $h.Sel.ID}} aria-current="true"{{end}}>
+      <span class="hs-time">{{cndatetime .SavedAt}}</span>
+      <span class="hs-meta">
+        <span>第 {{.Seq}} 版</span>
+        {{if .Added}}<span class="hs-add">+{{.Added}} 行</span>{{end}}{{if .Removed}}<span class="hs-del">−{{.Removed}} 行</span>{{end}}
+        {{if .Current}}<span class="state state-pub">当前</span>{{end}}
+        {{if .FromSeq}}<span class="state state-page">恢复自第 {{.FromSeq}} 版</span>{{end}}
+      </span>
+    </a>
+    {{end}}
+    <p class="hint hs-note">每篇保留最近 {{.Max}} 个版本。</p>
+  </nav>
+
+  <section class="card hs-detail" aria-label="版本内容">
+    <div class="hs-bar">
+      <div class="ed-modes hs-views">
+        {{if not .Sel.Current}}<a href="{{$base}}?v={{.Sel.ID}}&amp;view=current"{{if eq .View "current"}} aria-current="true"{{end}}>和当前对比</a>{{end}}
+        {{if .Prev}}<a href="{{$base}}?v={{.Sel.ID}}&amp;view=prev"{{if eq .View "prev"}} aria-current="true"{{end}}>这次改了什么</a>{{end}}
+        <a href="{{$base}}?v={{.Sel.ID}}&amp;view=html"{{if eq .View "html"}} aria-current="true"{{end}}>预览</a>
+        <a href="{{$base}}?v={{.Sel.ID}}&amp;view=md"{{if eq .View "md"}} aria-current="true"{{end}}>源码</a>
+      </div>
+      {{if .Sel.Current}}<span class="hint">这就是文章现在的内容</span>{{else}}
+      <form method="post" action="{{$base}}/{{.Sel.ID}}/restore" data-confirm="把标题、正文和标签恢复成 {{cndatetime .Sel.SavedAt}} 的第 {{.Sel.Seq}} 版？现在的内容会留在历史记录里，随时可以再恢复回来。" data-confirm-title="恢复到这个版本" data-confirm-ok="恢复">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button type="submit" class="btn btn-primary btn-sm">恢复到这个版本</button>
+      </form>{{end}}
+    </div>
+
+    {{if .From}}
+    <p class="hs-legend">
+      {{if eq .View "current"}}<span><i class="hs-key-del"></i>第 {{.Sel.Seq}} 版里有、现在没有</span><span><i class="hs-key-add"></i>后来加上的</span>
+      {{else}}<span><i class="hs-key-del"></i>第 {{.Sel.Seq}} 版删掉的</span><span><i class="hs-key-add"></i>第 {{.Sel.Seq}} 版加上的</span>{{end}}
+    </p>
+    {{if ne .From.Title .To.Title}}<p class="hs-field"><b>标题</b><del>{{.From.Title}}</del> → <ins>{{.To.Title}}</ins></p>{{end}}
+    {{if ne .From.TagText .To.TagText}}<p class="hs-field"><b>标签</b><del>{{.From.TagText}}</del> → <ins>{{.To.TagText}}</ins></p>{{end}}
+    {{if .Diff}}
+    <div class="hs-diff">
+      {{range .Diff}}{{if eq .Kind "skip"}}<div class="hs-skip">{{.Skip}} 行没有变化</div>
+      {{else}}<div class="hs-line hs-{{.Kind}}"><span class="hs-sign" aria-hidden="true">{{if eq .Kind "del"}}−{{else if eq .Kind "add"}}+{{end}}</span><span class="hs-text">{{if eq .Kind "del"}}<span class="sr-only">删除：</span>{{else if eq .Kind "add"}}<span class="sr-only">新增：</span>{{end}}{{.Pre}}{{if .Mid}}<mark>{{.Mid}}</mark>{{end}}{{.Post}}</span></div>
+      {{end}}{{end}}
+    </div>
+    {{else}}<p class="hs-same">正文完全一样。</p>{{end}}
+    {{else}}
+    <h2 class="hs-title">{{.Sel.Title}}</h2>
+    {{if .Sel.Tags}}<p class="hs-tags">{{range .Sel.Tags}}<span>#{{.}}</span>{{end}}</p>{{end}}
+    {{if eq .View "html"}}<div class="prose hs-prose">{{.HTML}}</div>
+    {{else}}<div class="prose hs-prose"><pre><code class="language-markdown">{{.Sel.Content}}</code></pre></div>{{end}}
+    {{end}}
+  </section>
+</div>
+{{end}}
+{{end}}
+{{end}}

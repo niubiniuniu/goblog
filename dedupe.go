@@ -137,7 +137,7 @@ func (a *App) reuseAttachment(at Attachment) (Attachment, bool, error) {
 }
 
 func uploadResultOf(at Attachment) uploadResult {
-	return uploadResult{ID: at.ID, URL: at.URL(), Name: at.Name, Size: humanSize(at.Size), IsImage: isImageExt(at.Ext())}
+	return uploadResult{ID: at.ID, URL: at.URL(), Name: at.Name, Size: humanSize(at.Size), IsImage: isImageExt(at.Ext()), Private: at.Private}
 }
 
 func (a *App) handleFilesVisibility(w http.ResponseWriter, r *http.Request, private bool) {

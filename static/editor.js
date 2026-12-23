@@ -719,7 +719,8 @@
   // 可视化转换不是逐字节无损的（比如 * 列表会写成 -）。没改过内容时原样保留用户写的 Markdown。
   var base = { md: '', ser: '' };
   function remember(md) { base = { md: md, ser: toMarkdown(ed) }; }
-  function serialize() { var m = toMarkdown(ed); return m === base.ser ? base.md : m; }
+  var loadingMD = null; // 正在排版、还没显示出来的内容：这时编辑区里是旧的，不能拿去保存
+  function serialize() { if (loadingMD !== null) return loadingMD; var m = toMarkdown(ed); return m === base.ser ? base.md : m; }
   function currentMarkdown() { return source() ? ta.value : serialize(); }
 
   function countWords(s) {
@@ -744,6 +745,7 @@
   function changed() {
     updateCount();
     dirty = true;
+    draft.touch();
   }
 
   function setMode(m, focus) {
@@ -782,7 +784,10 @@
     });
   }
   function loadMarkdown(md) {
+    loadingMD = md;
     return render(md).then(function (html) {
+      if (loadingMD !== md) return;
+      loadingMD = null;
       ed.innerHTML = html;
       clean(ed);
       normalizeRoot();
@@ -790,8 +795,10 @@
       resetHistory();
       updateCount();
     }, function (err) {
+      if (loadingMD !== md) return;
       toast(err.message, 'error', 5000);
-      setMode('source');
+      setMode('source'); // 会用 loadingMD 填回源码框，内容不会丢
+      loadingMD = null;
     });
   }
 
@@ -823,6 +830,7 @@
   form.addEventListener('submit', function () {
     if (!source()) ta.value = serialize();
     submitting = true;
+    draft.submitting();
   });
   window.addEventListener('beforeunload', function (e) {
     if (submitting || !dirty) return;
@@ -830,7 +838,129 @@
     e.preventDefault();
     e.returnValue = '';
   });
-  $$('input,select', form).forEach(function (el) { el.addEventListener('input', function () { dirty = true; }); });
+  $$('input,select', form).forEach(function (el) { el.addEventListener('input', function () { dirty = true; draft.touch(); }); });
+
+  /* =========================================================
+     草稿自动保存：写的内容随时存一份在浏览器里。登录过期、断网、误关页面后，
+     再打开编辑页会自动恢复；保存成功后删除。
+     “临时登录”（多半是别人的电脑）只存在当前标签页里，关掉就没了。
+     ========================================================= */
+  var draft = (function () {
+    var box = null;
+    try { box = form.dataset.temp ? window.sessionStorage : window.localStorage; box.getItem('x'); } catch (e) { box = null; }
+    var PRE = 'goblog.draft.', LIVE = 'goblog.live.', PENDING = 'goblog.saving';
+    var prefix = PRE + (Number(form.dataset.id) || 'new') + ':';
+    var savedAt = Number(form.dataset.savedAt) || 0;
+    var hint = $('#edAutosave', form), bar = $('#draftBar');
+    var key = '', timer = null, initial = null, paused = false, opened = form.elements.date.value;
+    var fields = ['title', 'tags', 'date', 'category'], boxes = ['private', 'draft', 'is_page', 'comments_on'];
+
+    function get(k) { try { return box.getItem(k); } catch (e) { return null; } }
+    function del(k) { try { box.removeItem(k); } catch (e) { /* 忽略 */ } }
+    function parse(k) { try { return JSON.parse(get(k)); } catch (e) { return null; } }
+    function keys(p) {
+      var out = [];
+      try { for (var i = 0; i < box.length; i++) if (box.key(i).indexOf(p) === 0) out.push(box.key(i)); } catch (e) { /* 忽略 */ }
+      return out;
+    }
+    function snapshot() {
+      var s = { content: currentMarkdown().replace(/\s+$/, '') };
+      fields.forEach(function (n) { s[n] = form.elements[n].value; });
+      boxes.forEach(function (n) { s[n] = form.elements[n].checked; });
+      return s;
+    }
+    function same(a, b) {
+      return a.content === b.content && fields.concat(boxes).every(function (n) { return a[n] === b[n]; });
+    }
+    function beat() { try { box.setItem(LIVE + key, String(Date.now())); } catch (e) { /* 忽略 */ } }
+    function write() {
+      clearTimeout(timer); timer = null;
+      if (!box || paused || !initial) return;
+      var s = snapshot();
+      if (same(s, initial)) { del(key); hint.textContent = ''; return; }
+      s.t = Date.now(); s.base = savedAt; s.date0 = opened;
+      try {
+        box.setItem(key, JSON.stringify(s));
+        var d = new Date();
+        hint.textContent = '草稿已自动保存 ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      } catch (e) {
+        hint.textContent = '内容太大，浏览器存不下草稿，请及时保存';
+      }
+    }
+    function apply(s) {
+      fields.forEach(function (n) { if (s[n] !== undefined) form.elements[n].value = s[n]; });
+      if (form.elements.category.selectedIndex < 0) form.elements.category.value = '0'; // 分类已经删掉了
+      boxes.forEach(function (n) { if (s[n] !== undefined) form.elements[n].checked = !!s[n]; });
+      syncLock();
+      ta.value = s.content || '';
+      dirty = true;
+      updateCount();
+      return source() ? Promise.resolve() : loadMarkdown(ta.value);
+    }
+    function when(t) {
+      var d = new Date(t), p = function (n) { return ('0' + n).slice(-2); };
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+    function start() {
+      if (!box) return;
+      // 上一次提交已经保存成功：它的草稿没用了
+      try {
+        var done = sessionStorage.getItem(PENDING);
+        if (done && form.dataset.justSaved) { del(done); sessionStorage.removeItem(PENDING); }
+      } catch (e) { /* 忽略 */ }
+      var now = Date.now();
+      keys(PRE).forEach(function (k) {
+        var s = parse(k);
+        if (!s || !s.t || now - s.t > 30 * 864e5) del(k); // 超过 30 天的清理掉
+      });
+      keys(LIVE).forEach(function (k) { if (now - Number(get(k)) > 90000) del(k); });
+      initial = snapshot();
+      // 另一个标签页正在写的不动，免得两边互相覆盖
+      var found = keys(prefix).filter(function (k) { return !get(LIVE + k); })
+        .map(function (k) { return { k: k, s: parse(k) }; })
+        .sort(function (a, b) { return b.s.t - a.s.t; })[0];
+      key = found ? found.k : prefix + now.toString(36) + Math.random().toString(36).slice(2, 8);
+      beat();
+      setInterval(beat, 20000);
+      window.addEventListener('pagehide', function () { if (timer) write(); del(LIVE + key); });
+      window.addEventListener('pageshow', function (e) { if (e.persisted) beat(); });
+      if (form.dataset.unsaved) { initial = {}; write(); return; } // 提交没通过，页面上就是刚才的内容
+      if (!found) return;
+      // 新文章的发布时间没手动改过的话，用现在的时间，不用当时打开页面的时间
+      if (!savedAt && found.s.date === found.s.date0) found.s.date = initial.date;
+      if (same(found.s, initial)) { del(found.k); return; }
+
+      var use = $('#draftUse'), drop = $('#draftDrop'), text = $('#draftText'), stale = found.s.base !== savedAt;
+      var before = initial;
+      if (stale) {
+        paused = true; // 还没决定用哪一份之前，不要覆盖这份草稿
+        text.textContent = '这个浏览器里有一份 ' + when(found.s.t) + ' 没保存的草稿，但文章后来又保存过。下面显示的是已保存的版本。';
+        use.hidden = false;
+      } else {
+        text.textContent = '已恢复 ' + when(found.s.t) + ' 没保存的内容，还没有提交到服务器，记得点“保存”。';
+        apply(found.s);
+      }
+      bar.hidden = false;
+      use.addEventListener('click', function () {
+        paused = false; bar.hidden = true;
+        apply(found.s).then(write);
+      });
+      drop.addEventListener('click', function () {
+        bar.hidden = true;
+        if (paused) { paused = false; del(key); if (dirty) write(); return; }
+        apply(before).then(function () { clearTimeout(timer); timer = null; del(key); hint.textContent = ''; dirty = false; });
+      });
+    }
+    return {
+      start: start,
+      touch: function () { if (box && !timer) timer = setTimeout(write, 1000); },
+      submitting: function () {
+        if (!box) return;
+        write();
+        try { sessionStorage.setItem(PENDING, key); } catch (e) { /* 忽略 */ }
+      }
+    };
+  })();
 
   /* 全屏 / 更多设置 */
   var fullBtn = $('#edFull', form);
@@ -1268,7 +1398,7 @@
       if (!res.length) return;
       if (srcPos) { ta.focus(); ta.setSelectionRange(srcPos[0], srcPos[1]); }
       insertFiles(res);
-      toast(window.goblogUploadSummary ? window.goblogUploadSummary(res) : '上传成功', 'success', res.some(function (x) { return x.dup; }) ? 4500 : 2500);
+      toast(window.goblogUploadSummary ? window.goblogUploadSummary(res) : '上传成功', 'success', res.some(function (x) { return x.private; }) ? 9000 : res.some(function (x) { return x.dup; }) ? 4500 : 2500);
     });
   }
   var fileInput = $('#upload-input', form);
@@ -1936,6 +2066,7 @@
   updateCount();
   updateActive();
   dirty = false;
+  draft.start();
 
   window.goblogEditor = {
     toMarkdown: function () { return toMarkdown(ed); },

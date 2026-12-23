@@ -2,7 +2,14 @@
 {{template "admintabs" .}}
 {{template "flash" .}}
 {{with .Form}}
-<form method="post" class="card editor-card ed" id="editor-form" action="{{if .ID}}/admin/edit/{{.ID}}{{else}}/admin/new{{end}}">
+<div class="alert alert-warn draft-bar" id="draftBar" role="status" hidden>
+  <span id="draftText"></span>
+  <span class="draft-actions">
+    <button type="button" class="btn btn-secondary btn-sm" id="draftUse" hidden>恢复草稿</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="draftDrop">丢弃草稿</button>
+  </span>
+</div>
+<form method="post" class="card editor-card ed" id="editor-form" action="{{if .ID}}/admin/edit/{{.ID}}{{else}}/admin/new{{end}}" data-id="{{.ID}}" data-saved-at="{{.SavedAt}}"{{if and $.Session (not $.Session.Persistent)}} data-temp="1"{{end}}{{if $.Error}} data-unsaved="1"{{end}}{{if .JustSaved}} data-just-saved="1"{{end}}>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <div class="ed-top">
     <label class="sr-only" for="title">标题</label>
@@ -73,15 +80,17 @@
   </div>
   <div class="ed-foot">
     <label class="check"><input type="checkbox" name="draft" {{if .Draft}}checked{{end}}> 存为草稿，不公开</label>
+    <span class="ed-autosave" id="edAutosave" aria-live="off"></span>
     <span class="spacer"></span>
-    {{if .ID}}<a class="btn btn-secondary btn-sm" href="{{.ViewURL}}" target="_blank">查看页面</a>{{end}}
+    {{if .ID}}<a class="btn btn-secondary btn-sm" href="{{.ViewURL}}" target="_blank">查看页面</a>
+    <a class="btn btn-secondary btn-sm" href="/admin/history/{{.ID}}">历史记录{{if .Versions}} {{.Versions}}{{end}}</a>{{end}}
     <button type="submit" class="btn btn-primary">保存<kbd>Ctrl S</kbd></button>
   </div>
 </form>
 <script src="/static/editor.js?v={{$.AssetVer}}" defer></script>
 {{if .ID}}
 <div class="card danger-row">
-  <p class="hint">删除后无法恢复，上传的图片会保留。</p>
+  <p class="hint">删除后先进回收站，可以恢复；上传的附件会保留。</p>
   <form method="post" action="/admin/delete/{{.ID}}" data-confirm="把这篇内容移到回收站？{{if gt $.TrashDays 0}}{{$.TrashDays}} 天内{{else}}随时{{end}}可以在回收站恢复。" data-confirm-title="删除内容" data-confirm-ok="移到回收站">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <button type="submit" class="btn btn-danger-ghost btn-sm">删除这篇</button>

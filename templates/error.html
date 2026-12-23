@@ -2,10 +2,10 @@
 <div class="card error-card">
   <span class="error-code">{{.Status}}</span>
   {{if .LoginNext}}
-  <h1>需要登录</h1>
+  <h1>{{if .LoginText}}{{.Title}}{{else}}需要登录{{end}}</h1>
   <p>{{.Message}}</p>
   <div class="error-actions">
-    <a class="btn btn-primary" href="/login?next={{.LoginNext}}" rel="nofollow">登录后查看</a>
+    <a class="btn btn-primary" href="/login?next={{.LoginNext}}" rel="nofollow">{{or .LoginText "登录后查看"}}</a>
     <a class="btn btn-secondary" href="/">回到首页</a>
   </div>
   {{else}}

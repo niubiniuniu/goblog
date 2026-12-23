@@ -43,6 +43,9 @@ const (
 	maxExtractedBytes = 32 << 30 // 解压后最大 32 GB，防止压缩炸弹
 	maxRestoreEntries = 500000
 	keepSafetyBackups = 5
+
+	safetyPrefix  = "before-restore-" // 恢复前自动保存的数据库
+	upgradePrefix = "before-upgrade-" // 升级数据库前自动保存的
 )
 
 // writeBackup 把数据库快照和（可选）附件写成 tar.gz。
@@ -51,6 +54,10 @@ func writeBackup(w io.Writer, store *Store, dataDir, uploadDir string, withFiles
 	defer os.Remove(tmp)
 	if err := store.BackupTo(tmp); err != nil {
 		return fmt.Errorf("生成数据库快照: %w", err)
+	}
+	states, err := store.attachmentStates()
+	if err != nil {
+		return fmt.Errorf("读取附件列表: %w", err)
 	}
 	posts, drafts, pages, _ := store.Stats()
 	files, _ := store.Attachments()
@@ -81,14 +88,45 @@ func writeBackup(w io.Writer, store *Store, dataDir, uploadDir string, withFiles
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		_, err = io.Copy(tw, f)
-		return err
+		// 只取登记的大小：文件正好在变大时也不会写坏备份包
+		if n, err := io.Copy(tw, io.LimitReader(f, fi.Size())); err != nil {
+			return err
+		} else if n < fi.Size() {
+			return fmt.Errorf("读取 %s 时文件变短了", name)
+		}
+		return nil
 	}
 	if err := add(tmp, "blog.db"); err != nil {
 		return err
 	}
 	if withFiles {
-		// uploads/ 是正在使用的附件，trash/uploads/ 是回收站里的附件
+		// uploads/ 是正在使用的附件，trash/uploads/ 是回收站里的附件。
+		// 备份进行时附件可能被删除或恢复（在两个目录之间移动），所以按数据库快照里的状态决定放哪边，
+		// 移走的到另一边找，彻底删除了的跳过，不让整个备份失败。
+		trashDir := filepath.Join(dataDir, "trash")
+		done := map[string]bool{}
+		addFile := func(rel, fallback string) error {
+			if done[rel] {
+				return nil
+			}
+			prefix := fallback
+			if trashed, ok := states[rel]; ok {
+				prefix = "uploads/"
+				if trashed {
+					prefix = "trash/uploads/"
+				}
+			}
+			for _, src := range []string{filepath.Join(uploadDir, filepath.FromSlash(rel)), trashPath(trashDir, rel)} {
+				err := add(src, prefix+rel)
+				if err == nil {
+					done[rel] = true
+				}
+				if !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+			return nil
+		}
 		for _, d := range []struct{ dir, prefix string }{
 			{uploadDir, "uploads/"},
 			{filepath.Join(dataDir, "trash", "uploads"), "trash/uploads/"},
@@ -107,9 +145,14 @@ func writeBackup(w io.Writer, store *Store, dataDir, uploadDir string, withFiles
 				if err != nil {
 					return err
 				}
-				return add(p, d.prefix+filepath.ToSlash(rel))
+				return addFile(filepath.ToSlash(rel), d.prefix)
 			})
 			if err != nil {
+				return err
+			}
+		}
+		for rel := range states { // 遍历时正好在移动、两边都没碰到的
+			if err := addFile(rel, "uploads/"); err != nil {
 				return err
 			}
 		}
@@ -185,7 +228,7 @@ func restoreBackupFile(store *Store, f *os.File, dataDir, uploadDir string) (*Re
 		return nil, err
 	}
 	// 用正常的打开流程把备份升级到当前的数据库版本
-	tmpStore, err := OpenStore(work)
+	tmpStore, err := openStore(work, false)
 	if err != nil {
 		return nil, fmt.Errorf("备份里的数据库无法使用: %w", err)
 	}
@@ -196,13 +239,12 @@ func restoreBackupFile(store *Store, f *os.File, dataDir, uploadDir string) (*Re
 	if err := os.MkdirAll(safetyDir, 0o750); err != nil {
 		return nil, err
 	}
-	safety := filepath.Join(safetyDir, "before-restore-"+time.Now().Format("20060102-150405.000")+".db")
+	safety := filepath.Join(safetyDir, safetyPrefix+time.Now().Format("20060102-150405.000")+".db")
 	if err := store.BackupTo(safety); err != nil {
 		return nil, fmt.Errorf("恢复前备份当前数据失败，已取消恢复: %w", err)
 	}
-	_ = os.Chmod(safety, 0o600) // 里面有登录会话等信息
 	res.SafetyBackup = safety
-	pruneSafetyBackups(safetyDir)
+	pruneSafetyBackups(safetyDir, safetyPrefix)
 
 	if err := store.RestoreFrom(dbPath); err != nil {
 		return nil, fmt.Errorf("恢复数据库失败（当前数据没有改动）: %w", err)
@@ -386,14 +428,14 @@ func checkBackupDB(p string) error {
 	return nil
 }
 
-func pruneSafetyBackups(dir string) {
+func pruneSafetyBackups(dir, prefix string) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	var names []string
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), "before-restore-") && strings.HasSuffix(e.Name(), ".db") {
+		if strings.HasPrefix(e.Name(), prefix) && strings.HasSuffix(e.Name(), ".db") {
 			names = append(names, e.Name())
 		}
 	}
@@ -503,13 +545,14 @@ func (s *Store) restoreLocked(p string) error {
 	stmts := []string{
 		`PRAGMA defer_foreign_keys = ON`,
 		`DELETE FROM main.comments`,
+		`DELETE FROM main.revisions`,
 		`DELETE FROM main.post_tags`,
 		`DELETE FROM main.posts`,
 		`DELETE FROM main.categories`,
 		`DELETE FROM main.attachments`,
 		`DELETE FROM main.settings WHERE key NOT IN (` + keep + `)`,
 	}
-	for _, t := range []string{"categories", "posts", "post_tags", "attachments", "comments"} {
+	for _, t := range []string{"categories", "posts", "post_tags", "attachments", "comments", "revisions"} {
 		c, err := common(t)
 		if err != nil {
 			return err
@@ -518,8 +561,8 @@ func (s *Store) restoreLocked(p string) error {
 	}
 	stmts = append(stmts,
 		`INSERT INTO main.settings (key, value) SELECT key, value FROM bk.settings WHERE key NOT IN (`+keep+`)`,
-		`DELETE FROM main.sqlite_sequence WHERE name IN ('posts', 'categories', 'attachments', 'comments')`,
-		`INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM bk.sqlite_sequence WHERE name IN ('posts', 'categories', 'attachments', 'comments')`,
+		`DELETE FROM main.sqlite_sequence WHERE name IN ('posts', 'categories', 'attachments', 'comments', 'revisions')`,
+		`INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM bk.sqlite_sequence WHERE name IN ('posts', 'categories', 'attachments', 'comments', 'revisions')`,
 	)
 	for _, q := range stmts {
 		if _, err := conn.ExecContext(ctx, q); err != nil {

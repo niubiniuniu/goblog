@@ -386,6 +386,17 @@ func cmdRun(cfg *Config) error {
 		}
 	}()
 	go app.backupLoop() // 定时自动备份
+	cleanTempFiles(cfg.DataDir, time.Now().Add(-24*time.Hour))
+	if ownsLog(cfg.LogFile) {
+		go func() {
+			for {
+				if err := trimLog(cfg.LogFile, maxLogSize, keepLogSize); err != nil {
+					log.Printf("清理日志失败: %v", err)
+				}
+				time.Sleep(10 * time.Minute)
+			}
+		}()
+	}
 	for {
 		select {
 		case err := <-serveErr:

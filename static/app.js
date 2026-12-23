@@ -91,6 +91,15 @@
   }
   window.goblogConfirm = confirmDialog;
 
+  // 主动退出登录时，不把没保存的草稿留在这个浏览器里
+  function clearDrafts() {
+    ['localStorage', 'sessionStorage'].forEach(function (name) {
+      try {
+        Object.keys(window[name]).forEach(function (k) { if (k.indexOf('goblog.draft.') === 0) window[name].removeItem(k); });
+      } catch (e) { /* 忽略 */ }
+    });
+  }
+
   // 用事件委托：之后动态插入页面的表单（例如实时刷新的附件列表）也能弹出确认
   document.addEventListener('submit', function (e) {
     var form = e.target;
@@ -104,6 +113,7 @@
     }).then(function (yes) {
       if (!yes) return;
       form.dataset.confirmed = '1';
+      if (form.getAttribute('action') === '/logout') clearDrafts();
       form.submit();
     });
   });

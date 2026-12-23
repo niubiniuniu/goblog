@@ -25,8 +25,9 @@ import (
 // ============================================================
 
 // 文件名：goblog-full-20261214-030000.tar.gz（手动·完整）、goblog-auto-db-….tar.gz（自动·仅数据库）、
-// before-restore-20261214-030000.000.db（恢复前自动保存）。
-var backupNameRe = regexp.MustCompile(`^(goblog-(auto-)?(full|db)-\d{8}-\d{6}\.tar\.gz|before-restore-[0-9.-]+\.db)$`)
+// before-restore-20261214-030000.000.db（恢复前自动保存）、
+// before-upgrade-20261214-030000.000.db（新版程序升级数据库前自动保存）。
+var backupNameRe = regexp.MustCompile(`^(goblog-(auto-)?(full|db)-\d{8}-\d{6}\.tar\.gz|before-(restore|upgrade)-[0-9.-]+\.db)$`)
 
 const (
 	defaultBackupKeep = 7
@@ -51,12 +52,14 @@ func (b BackupFile) KindText() string {
 		return "自动备份"
 	case "safety":
 		return "恢复前自动保存"
+	case "upgrade":
+		return "升级前自动保存"
 	}
 	return "手动备份"
 }
 
 func (b BackupFile) ContentText() string {
-	if b.Kind == "safety" {
+	if b.Kind == "safety" || b.Kind == "upgrade" {
 		return "仅数据库"
 	}
 	if b.WithFiles {
@@ -131,15 +134,17 @@ func listBackups(dataDir string) ([]BackupFile, error) {
 		}
 		b := BackupFile{Name: name, Size: fi.Size(), Time: fi.ModTime(), Posts: -1, Files: -1}
 		switch {
-		case strings.HasPrefix(name, "before-restore-"):
+		case strings.HasPrefix(name, safetyPrefix):
 			b.Kind = "safety"
+		case strings.HasPrefix(name, upgradePrefix):
+			b.Kind = "upgrade"
 		case strings.HasPrefix(name, "goblog-auto-"):
 			b.Kind = "auto"
 		default:
 			b.Kind = "manual"
 		}
 		b.WithFiles = strings.Contains(name, "-full-")
-		if b.Kind != "safety" {
+		if b.Kind != "safety" && b.Kind != "upgrade" {
 			if m := readManifest(filepath.Join(dir, name), fi.Size(), fi.ModTime()); m != nil {
 				b.Posts, b.Files, b.Version, b.WithFiles = m.Posts, m.Files, m.Version, m.WithFiles
 				if !m.Created.IsZero() {

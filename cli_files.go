@@ -130,14 +130,27 @@ func cmdFiles(cfg *Config, args []string) error {
 		if err != nil {
 			return err
 		}
+		hist, err := store.historyUploads()
+		if err != nil {
+			return err
+		}
 		var unused []Attachment
+		kept := 0
 		for _, a := range list {
-			if a.Refs == 0 {
-				unused = append(unused, a)
+			if a.Refs > 0 {
+				continue
 			}
+			if hist[a.Path] {
+				kept++
+				continue
+			}
+			unused = append(unused, a)
+		}
+		if kept > 0 {
+			fmt.Printf("有 %d 个附件只在文章的历史版本里用到，已跳过（恢复旧版本时需要它们）。\n", kept)
 		}
 		if len(unused) == 0 {
-			fmt.Println("所有附件都有文章在引用，没有需要清理的。")
+			fmt.Println("没有需要清理的附件。")
 			return nil
 		}
 		fmt.Println("下面这些附件没有被任何文章引用：")

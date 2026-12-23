@@ -25,12 +25,13 @@ jobs:
             goarch: arm64
     steps:
       - name: 拉取代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 安装 Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version: stable     # 始终用最新的正式版
+          check-latest: true     # 不用运行机器上缓存的旧版本
           cache-dependency-path: go.mod
 
       - name: 下载依赖（纯 Go 的 SQLite 驱动）
@@ -64,7 +65,7 @@ jobs:
 
       - name: 准备 arm64 模拟环境
         if: matrix.goarch == 'arm64'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
 
@@ -88,7 +89,7 @@ jobs:
           '
 
       - name: 上传编译产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: goblog-linux-${{ matrix.name }}
           path: |
@@ -102,13 +103,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 拉取代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 准备 arm64 模拟环境
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: 准备 buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: 版本号
         id: ver
@@ -118,7 +119,7 @@ jobs:
 
       - name: 镜像标签
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/goblog
           tags: |
@@ -132,7 +133,7 @@ jobs:
             org.opencontainers.image.description=单文件博客系统（邮箱验证码登录、SQLite）
 
       - name: 先编译一份 amd64 镜像试运行
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
@@ -173,14 +174,14 @@ jobs:
 
       - name: 登录 ghcr.io
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 编译并推送 amd64 + arm64 镜像
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -201,13 +202,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 下载编译产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
       - name: 创建 Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
