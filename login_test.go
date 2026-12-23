@@ -83,37 +83,38 @@ func TestOTP(t *testing.T) {
 	m := newOTPManager()
 	now := time.Now()
 	m.now = func() time.Time { return now }
-	code, _, err := m.issue("a@x.com", 10*time.Minute)
+	me := otpClient{token: "t1", source: "1.1.1.1"}
+	code, _, err := m.issue("a@x.com", me, 10*time.Minute)
 	if err != nil || len(code) != 6 {
 		t.Fatal(code, err)
 	}
-	if _, wait, err := m.issue("a@x.com", 10*time.Minute); err != errOTPTooSoon || wait <= 0 {
+	if _, wait, err := m.issue("a@x.com", me, 10*time.Minute); err != errOTPTooSoon || wait <= 0 {
 		t.Error("60 秒内不应重复发送")
 	}
-	if m.verify("b@x.com", code) {
+	if m.verify("b@x.com", me, code) {
 		t.Error("别的邮箱不能用这个验证码")
 	}
 	full := strings.Map(func(r rune) rune { return '０' + (r - '0') }, code)
-	if !m.verify("a@x.com", " "+full[:3]+" "+full[3:]) {
+	if !m.verify("a@x.com", me, " "+full[:3]+" "+full[3:]) {
 		t.Error("应支持全角数字和空格")
 	}
-	if m.verify("a@x.com", code) {
+	if m.verify("a@x.com", me, code) {
 		t.Error("验证码只能使用一次")
 	}
 
 	now = now.Add(61 * time.Second)
-	code, _, _ = m.issue("a@x.com", 10*time.Minute)
+	code, _, _ = m.issue("a@x.com", me, 10*time.Minute)
 	for i := 0; i < otpMaxTries; i++ {
-		m.verify("a@x.com", "000000x")
+		m.verify("a@x.com", me, "000000x")
 	}
-	if m.verify("a@x.com", code) {
+	if m.verify("a@x.com", me, code) {
 		t.Error("输错 5 次后验证码应作废")
 	}
 
 	now = now.Add(61 * time.Second)
-	code, _, _ = m.issue("a@x.com", 10*time.Minute)
+	code, _, _ = m.issue("a@x.com", me, 10*time.Minute)
 	now = now.Add(11 * time.Minute)
-	if m.verify("a@x.com", code) {
+	if m.verify("a@x.com", me, code) {
 		t.Error("过期验证码不应通过")
 	}
 

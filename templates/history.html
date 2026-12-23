@@ -60,11 +60,7 @@
     {{if ne .From.Title .To.Title}}<p class="hs-field"><b>标题</b><del>{{.From.Title}}</del> → <ins>{{.To.Title}}</ins></p>{{end}}
     {{if ne .From.TagText .To.TagText}}<p class="hs-field"><b>标签</b><del>{{.From.TagText}}</del> → <ins>{{.To.TagText}}</ins></p>{{end}}
     {{if .Diff}}
-    <div class="hs-diff">
-      {{range .Diff}}{{if eq .Kind "skip"}}<div class="hs-skip">{{.Skip}} 行没有变化</div>
-      {{else}}<div class="hs-line hs-{{.Kind}}"><span class="hs-sign" aria-hidden="true">{{if eq .Kind "del"}}−{{else if eq .Kind "add"}}+{{end}}</span><span class="hs-text">{{if eq .Kind "del"}}<span class="sr-only">删除：</span>{{else if eq .Kind "add"}}<span class="sr-only">新增：</span>{{end}}{{.Pre}}{{if .Mid}}<mark>{{.Mid}}</mark>{{end}}{{.Post}}</span></div>
-      {{end}}{{end}}
-    </div>
+    {{template "difflines" .Diff}}
     {{else}}<p class="hs-same">正文完全一样。</p>{{end}}
     {{else}}
     <h2 class="hs-title">{{.Sel.Title}}</h2>

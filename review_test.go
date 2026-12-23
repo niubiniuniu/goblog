@@ -318,7 +318,7 @@ func TestBackupBeforeUpgrade(t *testing.T) {
 		t.Fatal("新建的数据库不需要备份")
 	}
 	// 退回到上一个版本
-	if _, err := s.db.Exec(`DROP TABLE revisions; PRAGMA user_version = 9`); err != nil {
+	if _, err := s.db.Exec(`DROP TABLE passkeys; PRAGMA user_version = 10`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

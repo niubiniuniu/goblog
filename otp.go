@@ -15,8 +15,9 @@ import (
 // 验证码规则
 const (
 	otpMaxTries       = 5                // 每个验证码最多输错 5 次
-	otpResendInterval = 60 * time.Second // 同一邮箱 60 秒内只能发一次
-	otpPerEmailHour   = 10               // 同一邮箱每小时最多 10 次
+	otpResendInterval = 60 * time.Second // 同一来源对同一邮箱 60 秒内只能发一次
+	otpPerEmailHour   = 10               // 陌生设备合计：同一邮箱每小时最多 10 次
+	otpPerClientHour  = 5                // 其中同一来源最多 5 次，免得一个人把次数用光
 	otpPerIPWindow    = 10 * time.Minute // 同一 IP 每 10 分钟……
 	otpPerIPMax       = 10               // ……最多请求 10 次
 )
@@ -32,10 +33,20 @@ type otpEntry struct {
 // otpManager 在内存中保存验证码（只存哈希），重启后旧验证码失效。
 type otpManager struct {
 	mu     sync.Mutex
-	codes  map[string]*otpEntry
-	sends  map[string][]time.Time // 邮箱 -> 发送时间
+	codes  map[string]*otpEntry   // 邮箱 + 浏览器标识 -> 验证码
+	sends  map[string][]time.Time // 邮箱、邮箱 + 来源 -> 发送时间
 	ipReqs map[string][]time.Time // IP -> 请求时间
 	now    func() time.Time
+}
+
+// otpClient 是请求验证码的一方。
+//
+// 验证码只能在请求它的那个浏览器里用（token 存在 cookie 里）：别人拿着同一个邮箱
+// 反复请求或故意输错，用的是他自己的那一份，不会让真正的主人手里的验证码失效。
+type otpClient struct {
+	token  string // 这个浏览器的随机标识
+	source string // 计算频率用：IP，或者登录过的设备
+	known  bool   // 用这个邮箱登录过的设备，不受陌生设备的次数限制影响
 }
 
 func newOTPManager() *otpManager {
@@ -101,43 +112,60 @@ func (m *otpManager) allowIP(ip string) bool {
 
 // issue 为邮箱生成新验证码。无论邮箱是否在白名单都会计入频率限制，避免被用来探测白名单。
 // 返回 errOTPTooSoon 时，wait 是还需等待的时间。
-func (m *otpManager) issue(email string, ttl time.Duration) (code string, wait time.Duration, err error) {
+func (m *otpManager) issue(email string, c otpClient, ttl time.Duration) (code string, wait time.Duration, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	s := keepSince(m.sends[email], now.Add(-time.Hour))
-	if n := len(s); n > 0 {
-		if d := s[n-1].Add(otpResendInterval).Sub(now); d > 0 {
-			m.sends[email] = s
+	own := email + "\x00" + c.source
+	mine := keepSince(m.sends[own], now.Add(-time.Hour))
+	all := keepSince(m.sends[email], now.Add(-time.Hour))
+	m.sends[own], m.sends[email] = mine, all
+	limit := otpPerClientHour
+	if c.known {
+		limit = otpPerEmailHour
+	}
+	if n := len(mine); n > 0 {
+		if d := mine[n-1].Add(otpResendInterval).Sub(now); d > 0 {
 			return "", d, errOTPTooSoon
 		}
-		if n >= otpPerEmailHour {
-			m.sends[email] = s
-			return "", s[0].Add(time.Hour).Sub(now), errOTPTooSoon
+		if n >= limit {
+			return "", mine[0].Add(time.Hour).Sub(now), errOTPTooSoon
 		}
+	}
+	if n := len(all); !c.known && n >= otpPerEmailHour {
+		return "", all[0].Add(time.Hour).Sub(now), errOTPTooSoon
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		return "", 0, err
 	}
 	code = fmt.Sprintf("%06d", n.Int64())
-	m.sends[email] = append(s, now)
-	m.codes[email] = &otpEntry{hash: otpHash(email, code), expires: now.Add(ttl)}
+	m.sends[own] = append(mine, now)
+	if !c.known {
+		m.sends[email] = append(all, now)
+	}
+	m.codes[email+"\x00"+c.token] = &otpEntry{hash: otpHash(email, code), expires: now.Add(ttl)}
 	return code, 0, nil
 }
 
 // revoke 作废验证码（例如邮件发送失败时），并撤回这次的发送记录。
-func (m *otpManager) revoke(email string) {
+func (m *otpManager) revoke(email string, c otpClient) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.codes, email)
-	if s := m.sends[email]; len(s) > 0 {
-		m.sends[email] = s[:len(s)-1]
+	delete(m.codes, email+"\x00"+c.token)
+	keys := []string{email + "\x00" + c.source}
+	if !c.known {
+		keys = append(keys, email)
+	}
+	for _, k := range keys {
+		if s := m.sends[k]; len(s) > 0 {
+			m.sends[k] = s[:len(s)-1]
+		}
 	}
 }
 
 // verify 校验验证码；成功后验证码立即作废（只能用一次）。
-func (m *otpManager) verify(email, code string) bool {
+func (m *otpManager) verify(email string, c otpClient, code string) bool {
 	code = strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return r
@@ -149,22 +177,23 @@ func (m *otpManager) verify(email, code string) bool {
 	}, code)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e := m.codes[email]
+	key := email + "\x00" + c.token
+	e := m.codes[key]
 	if e == nil {
 		return false
 	}
 	if m.now().After(e.expires) {
-		delete(m.codes, email)
+		delete(m.codes, key)
 		return false
 	}
 	h := otpHash(email, code)
 	if len(code) == 6 && subtle.ConstantTimeCompare(h[:], e.hash[:]) == 1 {
-		delete(m.codes, email)
+		delete(m.codes, key)
 		return true
 	}
 	e.tries++
 	if e.tries >= otpMaxTries {
-		delete(m.codes, email)
+		delete(m.codes, key)
 	}
 	return false
 }

@@ -336,7 +336,7 @@ func cmdRestore(cfg *Config, args []string) error {
 	if err := dropPrivileges(cfg); err != nil {
 		return err
 	}
-	store, err := OpenStore(cfg.DataDir)
+	store, undo, err := openForRestore(cfg)
 	if err != nil {
 		return err
 	}
@@ -347,6 +347,10 @@ func cmdRestore(cfg *Config, args []string) error {
 		fmt.Println("恢复前的数据库已保存到", res.SafetyBackup)
 	}
 	if err != nil {
+		if res == nil { // 数据库没有恢复成功
+			store.Close()
+			err = errors.Join(err, undo())
+		}
 		return err
 	}
 	fmt.Printf("恢复完成：%d 篇文章，%d 个分类，%d 个附件", res.Posts, res.Categories, res.Files)

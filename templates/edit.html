@@ -2,6 +2,22 @@
 {{template "admintabs" .}}
 {{template "flash" .}}
 {{with .Form}}
+{{with $.Conflict}}
+<section class="card conflict" role="alert" aria-labelledby="conflictTitle">
+  <h2 id="conflictTitle">这篇文章在别处改过，还没有保存你的内容</h2>
+  <p>你打开编辑页之后，它在 {{cndatetime .SavedAt}} 又保存过一次。下面编辑框里是你的内容，选一个：</p>
+  <div class="conflict-actions">
+    <button type="submit" form="editor-form" class="btn btn-primary">用我的内容保存</button>
+    <a class="btn btn-secondary" id="conflictDrop" href="/admin/edit/{{$.Form.ID}}">放弃我的，打开最新版本</a>
+  </div>
+  <p class="hint">用你的内容保存后，别处改的标题、正文和标签会留在历史记录里。也可以先对照着把需要的部分抄进编辑框，再保存。</p>
+  {{range .Fields}}<p class="hs-field"><b>{{.Name}}</b><del>{{.Theirs}}</del> → <ins>{{.Mine}}</ins></p>{{end}}
+  {{if .Diff}}
+  <p class="hs-legend"><span><i class="hs-key-del"></i>别处保存的版本里有、你的没有</span><span><i class="hs-key-add"></i>你的内容里有、那边没有</span></p>
+  {{template "difflines" .Diff}}
+  {{else}}<p class="hs-same">正文一样。</p>{{end}}
+</section>
+{{end}}
 <div class="alert alert-warn draft-bar" id="draftBar" role="status" hidden>
   <span id="draftText"></span>
   <span class="draft-actions">
@@ -9,8 +25,9 @@
     <button type="button" class="btn btn-secondary btn-sm" id="draftDrop">丢弃草稿</button>
   </span>
 </div>
-<form method="post" class="card editor-card ed" id="editor-form" action="{{if .ID}}/admin/edit/{{.ID}}{{else}}/admin/new{{end}}" data-id="{{.ID}}" data-saved-at="{{.SavedAt}}"{{if and $.Session (not $.Session.Persistent)}} data-temp="1"{{end}}{{if $.Error}} data-unsaved="1"{{end}}{{if .JustSaved}} data-just-saved="1"{{end}}>
+<form method="post" class="card editor-card ed" id="editor-form" action="{{if .ID}}/admin/edit/{{.ID}}{{else}}/admin/new{{end}}" data-id="{{.ID}}" data-base="{{or .DraftBase .Rev}}"{{if and $.Session (not $.Session.Persistent)}} data-temp="1"{{end}}{{if or $.Error $.Conflict}} data-unsaved="1"{{end}}{{if .JustSaved}} data-just-saved="1"{{end}}>
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="base_rev" value="{{.Rev}}">
   <div class="ed-top">
     <label class="sr-only" for="title">标题</label>
     <input id="title" class="ed-title" name="title" value="{{.Title}}" placeholder="{{if .IsPage}}页面标题，例如：关于{{else}}文章标题{{end}}" required autocomplete="off">

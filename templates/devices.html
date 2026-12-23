@@ -1,6 +1,48 @@
 {{define "content"}}
 {{template "admintabs" .}}
 {{template "flash" .}}
+<section id="passkeys" class="passkeys">
+  <div class="admin-head">
+    <div class="page-head">
+      <h2 class="page-title">通行密钥</h2>
+      <p class="page-lead">用指纹、面容或锁屏密码登录，不用等验证码邮件。邮箱验证码仍然可以用。</p>
+    </div>
+    {{if .PasskeyRP}}<button type="button" class="btn btn-primary" id="passkeyAdd" hidden>添加通行密钥</button>{{end}}
+  </div>
+  <p class="alert alert-warn" id="passkeyUnsupported"{{if .PasskeyRP}} hidden{{end}}>通行密钥需要通过 https 的域名访问网站，并且浏览器支持。{{if not .PasskeyRP}}现在是用 IP 地址访问的，不能添加。{{end}}</p>
+  <div class="card list-card">
+    {{range .Passkeys}}
+    <div class="p-item device">
+      <span class="device-icon" aria-hidden="true">{{template "keyicon"}}</span>
+      <div class="p-title">
+        <b class="device-name">{{.Name}}</b>
+        {{if .Synced}}<span class="state state-page" title="会通过密码管理器同步到你的其他设备">可同步</span>{{end}}
+        {{if ne .RPID $.PasskeyRP}}<span class="state state-draft">只能在 {{.RPID}} 使用</span>{{end}}
+        <div class="p-meta">
+          <span>{{.Email}}</span>
+          <span>{{if .LastUsed.IsZero}}还没用过{{else}}最近使用 {{datetime .LastUsed}}{{end}}</span>
+          <span>添加于 {{datetime .CreatedAt}}</span>
+        </div>
+        <form method="post" action="/admin/passkeys/{{.ID}}/rename" class="passkey-rename" id="pkr-{{.ID}}" hidden>
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <label class="sr-only" for="pkn-{{.ID}}">名称</label>
+          <input id="pkn-{{.ID}}" name="name" value="{{.Name}}" maxlength="40" required autocomplete="off">
+          <button type="submit" class="btn btn-primary btn-sm">保存</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-pk-cancel>取消</button>
+        </form>
+      </div>
+      <div class="p-actions">
+        <button type="button" class="text-btn" data-pk-rename="pkr-{{.ID}}">改名</button>
+        <form method="post" action="/admin/passkeys/{{.ID}}/delete" data-confirm="删除“{{.Name}}”？以后不能再用它登录，已经登录的设备不受影响。手机或密码管理器里保存的那一份需要你自己删除。" data-confirm-title="删除通行密钥" data-confirm-ok="删除" data-danger>
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="text-btn danger">删除</button>
+        </form>
+      </div>
+    </div>
+    {{else}}
+    <div class="empty"><p>还没有通行密钥。</p></div>
+    {{end}}
+  </div>
+</section>
 <div class="admin-head">
   <div class="page-head">
     <h1 class="page-title">登录设备</h1>
@@ -32,7 +74,7 @@
       </div>
     </div>
     <div class="p-actions">
-      <form method="post" action="/admin/devices/{{.ID}}/revoke" data-confirm="{{if .Current}}退出当前这台设备的登录？退出后需要重新用邮箱验证码登录。{{else}}让这台设备（{{device .}}）退出登录？{{end}}" data-confirm-title="退出登录" data-confirm-ok="退出" data-danger>
+      <form method="post" action="/admin/devices/{{.ID}}/revoke" data-confirm="{{if .Current}}退出当前这台设备的登录？退出后需要重新登录。{{else}}让这台设备（{{device .}}）退出登录？{{end}}" data-confirm-title="退出登录" data-confirm-ok="退出" data-danger>
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="text-btn danger">退出</button>
       </form>
     </div>
@@ -42,4 +84,6 @@
   {{end}}
 </div>
 <p class="hint devices-hint">临时登录的设备关闭浏览器后会自动退出，12 小时不操作也会失效；保持登录的设备有效期 {{.SessionDays}} 天，期间只要有访问就自动续期，连续 {{.SessionDays}} 天没有访问才需要重新登录。</p>
+
+<script src="/static/passkey.js?v={{.AssetVer}}" data-csrf="{{.CSRF}}" id="passkeyScript" defer></script>
 {{end}}

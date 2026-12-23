@@ -42,6 +42,14 @@
       {{template "tempcheck" .}}
       <button type="submit" class="btn btn-primary btn-lg btn-block">发送验证码</button>
     </form>
+    {{if .HasPasskeys}}
+    <div class="passkey-login" id="passkeyLogin" data-next="{{.Next}}" hidden>
+      <div class="or" aria-hidden="true"><span>或</span></div>
+      <button type="button" class="btn btn-secondary btn-lg btn-block" id="passkeyBtn">{{template "keyicon"}}用通行密钥登录</button>
+      <p class="passkey-err" id="passkeyErr" role="alert" hidden></p>
+    </div>
+    <script src="/static/passkey.js?v={{.AssetVer}}" defer></script>
+    {{end}}
     <p class="login-foot">只有站长设置过的邮箱能收到验证码</p>
     {{end}}
   </div>

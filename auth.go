@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,7 @@ func (a *App) withSessionMemo(next http.Handler) http.Handler {
 		if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" && !strings.HasPrefix(r.URL.Path, "/static/") {
 			if s, ok := a.session(r); ok && s.Renewed && s.Persistent {
 				a.writeSessionCookie(w, r, c.Value, true)
+				a.rememberDevice(w, r, s.Email)
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -108,7 +110,70 @@ func (a *App) setSession(w http.ResponseWriter, r *http.Request, email string, p
 		return err
 	}
 	a.writeSessionCookie(w, r, token, persistent)
+	if persistent { // 临时登录多半是别人的电脑，不记
+		a.rememberDevice(w, r, email)
+	}
 	return nil
+}
+
+// ---------- 请求验证码的浏览器 ----------
+
+const (
+	loginCookie  = "goblog_login"  // 请求验证码的浏览器标识，验证码只在这个浏览器里有效
+	deviceCookie = "goblog_device" // 登录过的设备：不受别人刷验证码的影响。它不能用来登录
+)
+
+func (a *App) deviceMAC(email, id string) string { return a.mac("device|" + email + "|" + id) }
+
+func (a *App) rememberDevice(w http.ResponseWriter, r *http.Request, email string) {
+	if a.knownDevice(r, email) != "" {
+		return
+	}
+	id := randomHex(16)
+	sum := a.deviceMAC(email, id)
+	if sum == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: deviceCookie, Value: id + "." + sum, Path: "/", MaxAge: 365 * 86400,
+		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode})
+}
+
+// knownDevice 这个浏览器用这个邮箱登录过时返回它的标识，否则为空。
+func (a *App) knownDevice(r *http.Request, email string) string {
+	c, err := r.Cookie(deviceCookie)
+	if err != nil {
+		return ""
+	}
+	id, sum, _ := strings.Cut(c.Value, ".")
+	if want := a.deviceMAC(email, id); id == "" || want == "" || !hmac.Equal([]byte(sum), []byte(want)) {
+		return ""
+	}
+	return id
+}
+
+// loginClient 识别请求验证码 / 提交验证码的是哪个浏览器。
+func (a *App) loginClient(r *http.Request, email string) otpClient {
+	c := otpClient{source: ipBucket(a.clientIP(r))}
+	if ck, err := r.Cookie(loginCookie); err == nil && len(ck.Value) == 32 {
+		c.token = ck.Value
+	}
+	if id := a.knownDevice(r, email); id != "" {
+		c.source, c.known = "device:"+id, true
+	}
+	return c
+}
+
+// ipBucket 计算频率时 IPv6 按 /64 网段算：一条宽带就有一整个 /64，按单个地址算等于不限制。
+func ipBucket(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || addr.Unmap().Is4() {
+		return ip
+	}
+	p, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // writeSessionCookie 下发登录 cookie。保持登录的会话带上 session_days 天的过期时间；

@@ -850,7 +850,7 @@
     try { box = form.dataset.temp ? window.sessionStorage : window.localStorage; box.getItem('x'); } catch (e) { box = null; }
     var PRE = 'goblog.draft.', LIVE = 'goblog.live.', PENDING = 'goblog.saving';
     var prefix = PRE + (Number(form.dataset.id) || 'new') + ':';
-    var savedAt = Number(form.dataset.savedAt) || 0;
+    var ver = form.dataset.base || ''; // 这份内容是基于文章的哪个版本写的
     var hint = $('#edAutosave', form), bar = $('#draftBar');
     var key = '', timer = null, initial = null, paused = false, opened = form.elements.date.value;
     var fields = ['title', 'tags', 'date', 'category'], boxes = ['private', 'draft', 'is_page', 'comments_on'];
@@ -878,7 +878,7 @@
       if (!box || paused || !initial) return;
       var s = snapshot();
       if (same(s, initial)) { del(key); hint.textContent = ''; return; }
-      s.t = Date.now(); s.base = savedAt; s.date0 = opened;
+      s.t = Date.now(); s.base = ver; s.date0 = opened;
       try {
         box.setItem(key, JSON.stringify(s));
         var d = new Date();
@@ -924,13 +924,15 @@
       setInterval(beat, 20000);
       window.addEventListener('pagehide', function () { if (timer) write(); del(LIVE + key); });
       window.addEventListener('pageshow', function (e) { if (e.persisted) beat(); });
+      var giveUp = $('#conflictDrop');
+      if (giveUp) giveUp.addEventListener('click', function () { clearTimeout(timer); timer = null; paused = true; submitting = true; del(key); });
       if (form.dataset.unsaved) { initial = {}; write(); return; } // 提交没通过，页面上就是刚才的内容
       if (!found) return;
       // 新文章的发布时间没手动改过的话，用现在的时间，不用当时打开页面的时间
-      if (!savedAt && found.s.date === found.s.date0) found.s.date = initial.date;
+      if (!ver && found.s.date === found.s.date0) found.s.date = initial.date;
       if (same(found.s, initial)) { del(found.k); return; }
 
-      var use = $('#draftUse'), drop = $('#draftDrop'), text = $('#draftText'), stale = found.s.base !== savedAt;
+      var use = $('#draftUse'), drop = $('#draftDrop'), text = $('#draftText'), stale = found.s.base !== ver;
       var before = initial;
       if (stale) {
         paused = true; // 还没决定用哪一份之前，不要覆盖这份草稿

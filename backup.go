@@ -294,6 +294,9 @@ func restoreBackupFile(store *Store, f *os.File, dataDir, uploadDir string) (*Re
 			return res, fmt.Errorf("数据库已恢复，但写入附件时出错: %w", err)
 		}
 	}
+	if err := store.reconcileTrash(uploadDir, filepath.Join(dataDir, "trash")); err != nil {
+		return res, fmt.Errorf("数据库已恢复，但整理回收站时出错: %w", err)
+	}
 	if _, _, err := store.SyncAttachments(uploadDir); err != nil {
 		return res, fmt.Errorf("数据库已恢复，但整理附件列表时出错: %w", err)
 	}
@@ -401,6 +404,19 @@ func extractBackup(r io.Reader, work string) (*backupManifest, error) {
 }
 
 // checkBackupDB 恢复前检查：是完整的 SQLite 数据库、是 GoBlog 的表结构、版本不比当前程序新。
+// copyDatabase 复制一个没有在使用的数据库（包括还没合并进去的 -wal 内容）。
+func copyDatabase(src, dst string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(src)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := db.Exec(`VACUUM INTO ?`, dst); err != nil {
+		return err
+	}
+	return os.Chmod(dst, 0o600)
+}
+
 func checkBackupDB(p string) error {
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(p)+"?_pragma=busy_timeout(5000)")
 	if err != nil {

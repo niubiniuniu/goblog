@@ -138,7 +138,7 @@ func (s *Store) RestoreRevision(postID, id int) (Post, Revision, error) {
 		return p, r, err
 	}
 	p.Title, p.Content, p.Tags = r.Title, r.Content, r.Tags
-	p, err = s.savePost(p, r.Seq)
+	p, err = s.savePost(p, r.Seq, "")
 	return p, r, err
 }
 

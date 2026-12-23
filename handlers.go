@@ -28,23 +28,24 @@ import (
 )
 
 type App struct {
-	store     *Store
-	dataDir   string
-	uploadDir string
-	trashDir  string // 回收站里的附件文件
-	comments  commentLimiter
-	guard     uploadGuard
-	pages     map[string]*template.Template
-	exportTpl *template.Template // 导出 PDF 用的独立页面（不套站点布局）
-	limiter   *loginLimiter
-	otp       *otpManager
-	files     *fileHub
-	assetVer  string
-	restoreMu sync.Mutex  // 同一时间只允许一个恢复任务
-	uploadMu  sync.Mutex  // 比对重复文件和登记新附件时串行，避免同一个文件被存两份
-	hashing   atomic.Bool // 正在后台补算附件哈希
-	backupMu  sync.Mutex  // 生成 / 删除服务器上的备份时串行
-	config    atomic.Pointer[Config]
+	store      *Store
+	dataDir    string
+	uploadDir  string
+	trashDir   string // 回收站里的附件文件
+	comments   commentLimiter
+	guard      uploadGuard
+	pages      map[string]*template.Template
+	exportTpl  *template.Template // 导出 PDF 用的独立页面（不套站点布局）
+	limiter    *loginLimiter
+	otp        *otpManager
+	files      *fileHub
+	assetVer   string
+	challenges usedChallenges // 用过的通行密钥挑战值
+	restoreMu  sync.Mutex     // 同一时间只允许一个恢复任务
+	uploadMu   sync.Mutex     // 比对重复文件和登记新附件时串行，避免同一个文件被存两份
+	hashing    atomic.Bool    // 正在后台补算附件哈希
+	backupMu   sync.Mutex     // 生成 / 删除服务器上的备份时串行
+	config     atomic.Pointer[Config]
 
 	// sendMail 默认通过 SMTP 发信（测试时可以替换）
 	sendMail func(cfg *Config, to, subject, body string) error
@@ -82,8 +83,9 @@ type PostForm struct {
 	Versions                            int    // 历史版本数
 	Link                                string // 带域名的完整地址（编辑页“更多设置”里显示）
 	ViewURL                             string
-	JustSaved                           bool  // 刚刚保存成功跳转过来的：浏览器里的草稿可以删掉了
-	SavedAt                             int64 // 服务器上最近一次保存的时间，用来判断浏览器里的草稿是不是过时了
+	JustSaved                           bool   // 刚刚保存成功跳转过来的：浏览器里的草稿可以删掉了
+	Rev                                 string // 打开时文章内容的指纹；保存时对不上，说明在别处改过
+	DraftBase                           string // 浏览器里的草稿是基于哪个指纹写的，为空表示和 Rev 一样
 }
 
 // DeviceView 是“登录设备”列表里的一行。
@@ -132,8 +134,9 @@ type PageData struct {
 	NextURL      string
 	Form         *PostForm
 	Status       int
-	LoginNext    string // 需要登录才能看的页面：登录后回到这里
-	LoginText    string // 登录按钮上的字，留空为“登录后查看”
+	Conflict     *EditConflict // 保存时发现文章在别处改过
+	LoginNext    string        // 需要登录才能看的页面：登录后回到这里
+	LoginText    string        // 登录按钮上的字，留空为“登录后查看”
 	Message      string
 	StatPosts    int
 	StatDrafts   int
@@ -142,6 +145,9 @@ type PageData struct {
 	CategoryID   int
 	Category     *Category
 	Devices      []DeviceView
+	Passkeys     []Passkey
+	PasskeyRP    string // 当前域名；为空表示用 IP 访问，不能用通行密钥
+	HasPasskeys  bool   // 登录页是否显示“用通行密钥登录”
 	Temp         bool
 	Session      *Session
 	EditCatID    int
@@ -191,6 +197,9 @@ type UndoAction struct {
 
 // 跳转后在页面上显示的成功提示（?ok=代码）
 var flashMessages = map[string]string{
+	"passkey_added":   "通行密钥已添加，下次可以直接用它登录。",
+	"passkey_renamed": "已改名。",
+	"passkey_deleted": "通行密钥已删除，不能再用它登录。",
 	"saved":           "已保存。",
 	"files_private":   "已设为非公开：访客打不开，登录后才能查看。",
 	"files_public":    "已设为公开：任何人都能通过链接打开。",
@@ -819,6 +828,7 @@ func (a *App) loginPage(r *http.Request) *PageData {
 	d.Step = "email"
 	d.Next = safeNext(r.FormValue("next"))
 	d.Temp = r.FormValue("temp") != ""
+	d.HasPasskeys = a.hasPasskeys(r)
 	return d
 }
 
@@ -860,20 +870,29 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusServiceUnavailable, "login.html", d)
 		return
 	}
-	if blocked, wait := a.limiter.blocked(ip); blocked {
+	client := a.loginClient(r, email)
+	if blocked, wait := a.limiter.blocked(client.source); blocked {
 		d.Error = fmt.Sprintf("验证码错误次数过多，请 %d 分钟后再试。", int(wait.Minutes())+1)
 		a.render(w, http.StatusTooManyRequests, "login.html", d)
 		return
 	}
-	if !a.otp.allowIP(ip) {
+	if !a.otp.allowIP(client.source) {
 		d.Error = "请求太频繁，请过几分钟再试。"
 		a.render(w, http.StatusTooManyRequests, "login.html", d)
 		return
 	}
-	code, wait, err := a.otp.issue(email, cfg.CodeTTL)
+	if client.token == "" {
+		client.token = randomHex(16)
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: client.token, Path: "/login", MaxAge: int(cfg.CodeTTL.Seconds()) + 60,
+		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode})
+	code, wait, err := a.otp.issue(email, client, cfg.CodeTTL)
 	if errors.Is(err, errOTPTooSoon) {
 		d.Step = "code"
 		d.Error = fmt.Sprintf("发送太频繁，请 %d 秒后再重新发送；之前收到的验证码仍然有效。", int(wait.Seconds())+1)
+		if wait > otpResendInterval {
+			d.Error = fmt.Sprintf("这个邮箱请求验证码的次数太多，请 %d 分钟后再试；如果有登录过的设备，可以用它登录。", int(wait.Minutes())+1)
+		}
 		a.render(w, http.StatusTooManyRequests, "login.html", d)
 		return
 	} else if err != nil {
@@ -892,7 +911,7 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 		// 在后台发信、页面立即返回：否则白名单里的邮箱会明显慢几秒，等于告诉别人哪个是管理员邮箱
 		a.background(func() {
 			if err := a.sendMail(&cfgCopy, email, subject, body); err != nil {
-				a.otp.revoke(email)
+				a.otp.revoke(email, client)
 				log.Printf("发送验证码到 %s 失败: %v", email, err)
 				return
 			}
@@ -913,19 +932,20 @@ func (a *App) handleVerifyCode(w http.ResponseWriter, r *http.Request) {
 	email := normalizeEmail(r.FormValue("email"))
 	d.Email = email
 	ip := a.clientIP(r)
-	if blocked, wait := a.limiter.blocked(ip); blocked {
+	client := a.loginClient(r, email)
+	if blocked, wait := a.limiter.blocked(client.source); blocked {
 		d.Error = fmt.Sprintf("验证码错误次数过多，请 %d 分钟后再试。", int(wait.Minutes())+1)
 		a.render(w, http.StatusTooManyRequests, "login.html", d)
 		return
 	}
-	if !a.cfg().EmailAllowed(email) || !a.otp.verify(email, r.FormValue("code")) {
-		a.limiter.fail(ip)
+	if !a.cfg().EmailAllowed(email) || !a.otp.verify(email, client, r.FormValue("code")) {
+		a.limiter.fail(client.source)
 		log.Printf("验证码校验失败: %s（IP %s）", email, ip)
-		d.Error = "验证码错误或已过期，请重新输入或重新发送。"
+		d.Error = "验证码错误或已过期，请重新输入或重新发送。验证码只能在请求它的这个浏览器里使用。"
 		a.render(w, http.StatusUnauthorized, "login.html", d)
 		return
 	}
-	a.limiter.reset(ip)
+	a.limiter.reset(client.source)
 	if err := a.setSession(w, r, email, !d.Temp); err != nil {
 		a.serverError(w, r, err)
 		return
@@ -968,6 +988,17 @@ func (a *App) handleDevices(w http.ResponseWriter, r *http.Request) {
 			IP: ss.IP, Persistent: ss.Persistent, Current: d.Session != nil && ss.ID == d.Session.ID,
 			CreatedAt: ss.CreatedAt, LastSeen: ss.LastSeen, Expires: ss.Expires,
 		})
+	}
+	keys, err := a.store.Passkeys()
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	d.PasskeyRP = a.passkeyRP(r)
+	for _, k := range keys {
+		if cfg.EmailAllowed(k.Email) {
+			d.Passkeys = append(d.Passkeys, k)
+		}
 	}
 	a.render(w, http.StatusOK, "devices.html", d)
 }
@@ -1146,7 +1177,7 @@ func (a *App) handleNewForm(w http.ResponseWriter, r *http.Request) {
 
 func formFromPost(p Post) *PostForm {
 	return &PostForm{
-		ID: p.ID, Title: p.Title, Slug: p.Slug, Content: p.Content, SavedAt: p.UpdatedAt.Unix(),
+		ID: p.ID, Title: p.Title, Slug: p.Slug, Content: p.Content, Rev: p.rev(),
 		Tags: strings.Join(p.Tags, ", "), Date: p.CreatedAt.Local().Format("2006-01-02T15:04"),
 		Draft: p.Draft, IsPage: p.IsPage, Private: p.Private, CommentsOff: p.CommentsOff, CategoryID: p.CategoryID, ViewURL: postURL(p),
 	}
@@ -1194,20 +1225,23 @@ func (a *App) handleSave(w http.ResponseWriter, r *http.Request) {
 		Private:     r.FormValue("private") != "",
 		CommentsOff: r.FormValue("comments_on") == "" && r.FormValue("has_comments_field") != "",
 		IsPage:      r.FormValue("is_page") != "",
+		Rev:         r.FormValue("base_rev"),
 	}
 	f.CategoryID, _ = strconv.Atoi(r.FormValue("category"))
-	editErr := func(msg string) {
+	showForm := func(code int, msg string, conflict *EditConflict) {
 		d := a.adminBase(r)
+		d.Conflict = conflict
 		d.Title = "编辑"
 		d.Form = f
 		if id > 0 {
-			f.ViewURL, f.Link, f.SavedAt = postURL(old), a.baseURL(r)+postURL(old), old.UpdatedAt.Unix()
+			f.ViewURL, f.Link = postURL(old), a.baseURL(r)+postURL(old)
 			f.Versions = a.store.RevisionCount(id)
 		}
 		d.Categories, _ = a.store.Categories()
 		d.Error = msg
-		a.render(w, http.StatusBadRequest, "edit.html", d)
+		a.render(w, code, "edit.html", d)
 	}
+	editErr := func(msg string) { showForm(http.StatusBadRequest, msg, nil) }
 	if f.Title == "" {
 		editErr("标题不能为空。")
 		return
@@ -1219,8 +1253,15 @@ func (a *App) handleSave(w http.ResponseWriter, r *http.Request) {
 			p.CreatedAt = t
 		}
 	}
-	saved, err := a.store.SavePost(p)
-	if errors.Is(err, ErrNotFound) {
+	saved, err := a.store.SavePostIf(p, f.Rev)
+	var ce *ConflictError
+	if errors.As(err, &ce) {
+		// 不保存，把两边的不同列出来让用户选；再点一次保存就是用这里的内容覆盖
+		c := newEditConflict(ce.Current, p, a.categoryNames())
+		f.DraftBase, f.Rev = f.Rev, ce.Current.rev()
+		showForm(http.StatusConflict, "", c)
+		return
+	} else if errors.Is(err, ErrNotFound) {
 		a.notFound(w, r)
 		return
 	} else if errors.Is(err, ErrCategoryNotFound) {
@@ -1643,6 +1684,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /login/code", a.handleSendCode)
 	mux.HandleFunc("POST /login/verify", a.handleVerifyCode)
 	mux.HandleFunc("POST /logout", a.admin(a.handleLogout))
+	mux.HandleFunc("POST /login/passkey/options", a.handlePasskeyLoginOptions)
+	mux.HandleFunc("POST /login/passkey", a.handlePasskeyLogin)
+	mux.HandleFunc("POST /admin/passkeys/options", a.admin(a.handlePasskeyNew))
+	mux.HandleFunc("POST /admin/passkeys", a.admin(a.handlePasskeyAdd))
+	mux.HandleFunc("POST /admin/passkeys/{id}/rename", a.admin(a.handlePasskeyRename))
+	mux.HandleFunc("POST /admin/passkeys/{id}/delete", a.admin(a.handlePasskeyDelete))
 	mux.HandleFunc("GET /admin/devices", a.admin(a.handleDevices))
 	mux.HandleFunc("POST /admin/devices/others/revoke", a.admin(a.handleRevokeOthers))
 	mux.HandleFunc("POST /admin/devices/{id}/revoke", a.admin(a.handleRevokeDevice))

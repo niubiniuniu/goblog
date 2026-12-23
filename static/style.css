@@ -1539,3 +1539,21 @@ p.hs-same { margin: 0; padding: 4px 22px 22px; }
   .hs-views { max-width: 100%; overflow-x: auto; }
   .hs-views a { padding: 0 10px; }
 }
+
+/* 编辑冲突 */
+.conflict { padding: 20px 22px; margin-bottom: 18px; border-left: 4px solid var(--amber); }
+.conflict h2 { margin: 0 0 6px; font-size: 18px; }
+.conflict > p { margin: 0 0 12px; }
+.conflict-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.conflict .hs-field { padding: 0; }
+.conflict .hs-legend { padding: 0; margin-top: 14px; }
+.conflict .hs-diff { max-height: 360px; overflow: auto; margin: 0 -22px -20px; }
+
+/* 通行密钥 */
+.or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.passkey-login .btn svg { flex: none; }
+.passkey-err { margin: 12px 0 0; color: var(--red); font-size: 14px; text-align: center; }
+.passkeys { margin-bottom: 40px; scroll-margin-top: 84px; }
+.passkey-rename:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.passkey-rename input[name=name] { flex: 1 1 160px; max-width: 280px; min-width: 0; }

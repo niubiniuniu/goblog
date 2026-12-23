@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -289,4 +290,80 @@ func (s *Store) trashItems(keepDays int) ([]TrashItem, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].DeletedAt.After(out[j].DeletedAt) })
 	return out, nil
+}
+
+// reconcileTrash 恢复备份之后，让附件文件的位置和数据库一致。
+//
+// 备份之后附件可能被删除或恢复过，“仅数据库”的备份又不带文件，所以数据库里说在用的附件，
+// 文件可能躺在回收站里；反过来，数据库里说已删除的，文件可能还在 uploads/ 里能被访问到。
+func (s *Store) reconcileTrash(uploadDir, trashDir string) error {
+	// 回收站重新计时，否则刚恢复出来的旧内容可能马上因为“超过 30 天”被彻底删除
+	now := time.Now().Unix()
+	s.writeMu.Lock()
+	_, e1 := s.db.Exec(`UPDATE attachments SET deleted_at = ? WHERE deleted_at > 0`, now)
+	_, e2 := s.db.Exec(`UPDATE posts SET deleted_at = ? WHERE deleted_at > 0`, now)
+	s.writeMu.Unlock()
+	if err := errors.Join(e1, e2); err != nil {
+		return err
+	}
+	states, err := s.attachmentStates()
+	if err != nil {
+		return err
+	}
+	size := func(p string) int64 {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return fi.Size()
+		}
+		return -1
+	}
+	for rel, trashed := range states {
+		want, other := filepath.Join(uploadDir, filepath.FromSlash(rel)), trashPath(trashDir, rel)
+		if trashed {
+			want, other = other, want
+		}
+		w, o := size(want), size(other)
+		switch {
+		case o < 0 && w < 0 && trashed: // 文件早就没了，回收站里留着这条记录也恢复不了
+			s.writeMu.Lock()
+			_, err = s.db.Exec(`DELETE FROM attachments WHERE path = ?`, rel)
+			s.writeMu.Unlock()
+		case o >= 0 && w < 0:
+			err = moveFile(other, want)
+		case o >= 0 && w == o: // 两边都有同一个文件
+			err = os.Remove(other)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	// 回收站目录里有、数据库里没有的（备份之后上传又删除的）：登记进回收站，不然看不到也清理不掉
+	root := filepath.Join(trashDir, "uploads")
+	return filepath.WalkDir(root, func(fp string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, fp)
+		rel = filepath.ToSlash(rel)
+		if _, ok := states[rel]; ok {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		at, err := s.AddAttachment(Attachment{Path: rel, Name: d.Name(), Size: fi.Size(), Mime: mimeOf(fileExt(rel)), CreatedAt: fi.ModTime()})
+		if err != nil {
+			return err
+		}
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		_, err = s.db.Exec(`UPDATE attachments SET deleted_at = ? WHERE id = ?`, now, at.ID)
+		return err
+	})
 }

@@ -126,6 +126,10 @@ func openStore(dir string, keepOld bool) (*Store, error) {
 		}
 	}
 	s := &Store{db: db, path: path}
+	if err := s.checkSchema(dir); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if keepOld {
 		if err := s.backupBeforeUpgrade(dir); err != nil {
 			db.Close()
@@ -261,6 +265,21 @@ var migrations = []string{
 		from_seq INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX idx_revisions_post ON revisions (post_id, id);`,
+	// v11：通行密钥
+	`CREATE TABLE passkeys (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		cred_id     BLOB    NOT NULL UNIQUE,
+		email       TEXT    NOT NULL,
+		user_handle BLOB    NOT NULL,
+		rp_id       TEXT    NOT NULL,
+		public_key  BLOB    NOT NULL,
+		sign_count  INTEGER NOT NULL DEFAULT 0,
+		name        TEXT    NOT NULL,
+		synced      INTEGER NOT NULL DEFAULT 0,
+		transports  TEXT    NOT NULL DEFAULT '',
+		created_at  INTEGER NOT NULL,
+		last_used   INTEGER NOT NULL DEFAULT 0
+	);`,
 }
 
 // backupBeforeUpgrade 新版程序第一次打开旧数据库时，先把旧数据库存一份到 backups/，
@@ -692,16 +711,33 @@ func uniqueSlug(tx *sql.Tx, base string, id int) (string, error) {
 }
 
 // SavePost 新建（ID 为 0）或更新文章，返回保存后的结果。
-func (s *Store) SavePost(in Post) (Post, error) { return s.savePost(in, 0) }
+func (s *Store) SavePost(in Post) (Post, error) { return s.savePost(in, 0, "") }
+
+// SavePostIf 只在文章还是 baseRev 那个样子时保存，否则返回 *ConflictError。baseRev 为空时不检查。
+func (s *Store) SavePostIf(in Post, baseRev string) (Post, error) { return s.savePost(in, 0, baseRev) }
 
 // savePost 保存文章并记录历史版本。fromSeq 大于 0 表示内容是从第几版恢复来的。
-func (s *Store) savePost(in Post, fromSeq int) (Post, error) {
+func (s *Store) savePost(in Post, fromSeq int, baseRev string) (Post, error) {
 	defer s.postsGen.Add(1)
 	htmlStr, summary := renderPost(in.Content)
 	now := time.Now()
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if in.ID > 0 && baseRev != "" {
+		cur, err := s.PostByID(in.ID)
+		if err != nil {
+			return Post{}, err
+		}
+		want := in
+		if want.CreatedAt.IsZero() {
+			want.CreatedAt = cur.CreatedAt
+		}
+		// 现在的内容和要保存的一样（比如连点了两次保存）不算冲突
+		if r := cur.rev(); r != baseRev && r != want.rev() {
+			return Post{}, &ConflictError{Current: cur}
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Post{}, err
