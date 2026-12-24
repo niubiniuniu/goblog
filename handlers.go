@@ -886,6 +886,7 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: client.token, Path: "/login", MaxAge: int(cfg.CodeTTL.Seconds()) + 60,
 		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode})
+	client.show, client.ip, client.ua = cfg.EmailAllowed(email), ip, r.UserAgent()
 	code, wait, err := a.otp.issue(email, client, cfg.CodeTTL)
 	if errors.Is(err, errOTPTooSoon) {
 		d.Step = "code"
@@ -911,7 +912,7 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 		// 在后台发信、页面立即返回：否则白名单里的邮箱会明显慢几秒，等于告诉别人哪个是管理员邮箱
 		a.background(func() {
 			if err := a.sendMail(&cfgCopy, email, subject, body); err != nil {
-				a.otp.revoke(email, client)
+				a.otp.mailFailed(email, client, code)
 				log.Printf("发送验证码到 %s 失败: %v", email, err)
 				return
 			}
@@ -921,7 +922,7 @@ func (a *App) handleSendCode(w http.ResponseWriter, r *http.Request) {
 		log.Printf("非白名单邮箱请求验证码，已忽略: %s（IP %s）", email, ip)
 	}
 	d.Step = "code"
-	d.Notice = fmt.Sprintf("如果该邮箱在白名单中，验证码已经发出，请查收（%d 分钟内有效，也看看垃圾邮件箱）。一直收不到的话，发信失败的原因在服务器日志里。", int(cfg.CodeTTL.Minutes()))
+	d.Notice = fmt.Sprintf("如果该邮箱在白名单中，验证码已经发出，请查收（%d 分钟内有效，也看看垃圾邮件箱）。在其他保持登录的设备上打开写作台，也能直接看到验证码。", int(cfg.CodeTTL.Minutes()))
 	a.render(w, http.StatusOK, "login.html", d)
 }
 
@@ -1690,6 +1691,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /admin/passkeys", a.admin(a.handlePasskeyAdd))
 	mux.HandleFunc("POST /admin/passkeys/{id}/rename", a.admin(a.handlePasskeyRename))
 	mux.HandleFunc("POST /admin/passkeys/{id}/delete", a.admin(a.handlePasskeyDelete))
+	mux.HandleFunc("GET /admin/codes/events", a.admin(a.handleCodeEvents))
 	mux.HandleFunc("GET /admin/devices", a.admin(a.handleDevices))
 	mux.HandleFunc("POST /admin/devices/others/revoke", a.admin(a.handleRevokeOthers))
 	mux.HandleFunc("POST /admin/devices/{id}/revoke", a.admin(a.handleRevokeDevice))

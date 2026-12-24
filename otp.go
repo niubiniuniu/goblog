@@ -28,15 +28,22 @@ type otpEntry struct {
 	hash    [32]byte
 	expires time.Time
 	tries   int
+
+	// 给已登录设备看的（见 login_codes.go）。只有白名单邮箱的验证码才留明文，只在内存里，用掉或过期就删
+	code       string
+	ip, ua     string
+	created    time.Time
+	mailFailed bool
 }
 
-// otpManager 在内存中保存验证码（只存哈希），重启后旧验证码失效。
+// otpManager 在内存中保存验证码，重启后旧验证码失效。
 type otpManager struct {
 	mu     sync.Mutex
 	codes  map[string]*otpEntry   // 邮箱 + 浏览器标识 -> 验证码
 	sends  map[string][]time.Time // 邮箱、邮箱 + 来源 -> 发送时间
 	ipReqs map[string][]time.Time // IP -> 请求时间
 	now    func() time.Time
+	subs   map[chan struct{}]struct{} // 验证码有增减时通知（写作台实时显示用）
 }
 
 // otpClient 是请求验证码的一方。
@@ -47,6 +54,8 @@ type otpClient struct {
 	token  string // 这个浏览器的随机标识
 	source string // 计算频率用：IP，或者登录过的设备
 	known  bool   // 用这个邮箱登录过的设备，不受陌生设备的次数限制影响
+	show   bool   // 在已登录的设备上显示这次的验证码（只用于白名单邮箱）
+	ip, ua string // 显示是谁在请求
 }
 
 func newOTPManager() *otpManager {
@@ -144,15 +153,29 @@ func (m *otpManager) issue(email string, c otpClient, ttl time.Duration) (code s
 	if !c.known {
 		m.sends[email] = append(all, now)
 	}
-	m.codes[email+"\x00"+c.token] = &otpEntry{hash: otpHash(email, code), expires: now.Add(ttl)}
+	for k, e := range m.codes { // 过期的马上清掉，不让明文留着
+		if now.After(e.expires) {
+			delete(m.codes, k)
+		}
+	}
+	e := &otpEntry{hash: otpHash(email, code), expires: now.Add(ttl)}
+	if c.show {
+		e.code, e.ip, e.ua, e.created = code, clip(c.ip, 64), clip(c.ua, 400), now
+	}
+	m.codes[email+"\x00"+c.token] = e
+	m.notifyLocked()
 	return code, 0, nil
 }
 
-// revoke 作废验证码（例如邮件发送失败时），并撤回这次的发送记录。
-func (m *otpManager) revoke(email string, c otpClient) {
+// mailFailed 邮件没有发出去：撤回这次的发送记录，可以马上重发。
+// 验证码仍然有效，因为在已登录的设备上能看到它。
+func (m *otpManager) mailFailed(email string, c otpClient, code string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.codes, email+"\x00"+c.token)
+	if e := m.codes[email+"\x00"+c.token]; e != nil && e.code == code {
+		e.mailFailed = true
+		m.notifyLocked()
+	}
 	keys := []string{email + "\x00" + c.source}
 	if !c.known {
 		keys = append(keys, email)
@@ -189,11 +212,13 @@ func (m *otpManager) verify(email string, c otpClient, code string) bool {
 	h := otpHash(email, code)
 	if len(code) == 6 && subtle.ConstantTimeCompare(h[:], e.hash[:]) == 1 {
 		delete(m.codes, key)
+		m.notifyLocked()
 		return true
 	}
 	e.tries++
 	if e.tries >= otpMaxTries {
 		delete(m.codes, key)
+		m.notifyLocked()
 	}
 	return false
 }

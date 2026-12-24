@@ -46,7 +46,7 @@
 <div class="admin-head">
   <div class="page-head">
     <h1 class="page-title">登录设备</h1>
-    <p class="page-lead">在这些设备上登录过写作台。不认识的设备，点“退出”让它下线。</p>
+    <p class="page-lead">在这些设备上登录过写作台。不认识的设备，点“退出”让它下线。{{if and .Session .Session.Persistent}}在新设备上登录时，验证码也会显示在这台设备的写作台里。{{end}}</p>
   </div>
   {{if gt (len .Devices) 1}}
   <form method="post" action="/admin/devices/others/revoke" data-confirm="除了当前这台，其他设备全部退出登录。" data-confirm-title="退出其他设备" data-confirm-ok="全部退出" data-danger>

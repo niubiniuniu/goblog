@@ -851,3 +851,85 @@
     };
   }
 })();
+
+/* =========================================================
+   登录验证码：在别的设备上登录时，这里实时显示验证码，不用打开邮箱。
+   用掉或过期后自动消失。标签页切到后台时断开，回来时重连。
+   ========================================================= */
+(function () {
+  'use strict';
+  if (!window.EventSource) return;
+  var es = null, over = false, items = [], closed = {}, timer = null, box = null;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function left(it) { return Math.max(0, Math.ceil((it.end - Date.now()) / 1000)); }
+  function clock(s) { return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+
+  function render() {
+    var live = items.filter(function (it) { return left(it) > 0 && !closed[it.code]; });
+    clearInterval(timer);
+    if (box) { box.remove(); box = null; }
+    if (!live.length) return;
+    box = el('section', 'login-codes');
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-label', '登录验证码');
+    live.forEach(function (it) {
+      var card = el('div', 'login-code');
+      var head = el('div', 'lc-head');
+      head.appendChild(el('b', '', '登录验证码'));
+      var x = el('button', 'lc-close', '×');
+      x.type = 'button';
+      x.setAttribute('aria-label', '关闭');
+      x.addEventListener('click', function () { closed[it.code] = true; render(); });
+      head.appendChild(x);
+      card.appendChild(head);
+      var row = el('div', 'lc-row');
+      row.appendChild(el('span', 'lc-num', it.code.slice(0, 3) + ' ' + it.code.slice(3)));
+      if (window.goblogCopy) {
+        var c = el('button', 'btn btn-secondary btn-sm', '复制');
+        c.type = 'button';
+        c.addEventListener('click', function () {
+          window.goblogCopy(it.code).then(function () { c.textContent = '已复制'; });
+        });
+        row.appendChild(c);
+      }
+      card.appendChild(row);
+      card.appendChild(el('p', 'lc-from', it.device + ' 正在登录，IP ' + it.ip));
+      if (it.mailFailed) card.appendChild(el('p', 'lc-from', '邮件没有发出去，这个验证码仍然可以用'));
+      var foot = el('p', 'lc-warn', '不是你本人在登录就不要理会，也不要告诉别人。');
+      it.clock = el('span', 'lc-left', clock(left(it)));
+      it.clock.setAttribute('aria-hidden', 'true'); // 每秒变化，不让读屏软件反复念
+      row.appendChild(it.clock);
+      card.appendChild(foot);
+      box.appendChild(card);
+    });
+    document.body.appendChild(box);
+    timer = setInterval(function () {
+      if (live.some(function (it) { return left(it) <= 0; })) { render(); return; }
+      live.forEach(function (it) { it.clock.textContent = clock(left(it)); });
+    }, 1000);
+  }
+
+  function open() {
+    if (es || over || document.hidden) return;
+    es = new EventSource('/admin/codes/events');
+    es.addEventListener('codes', function (e) {
+      try { items = JSON.parse(e.data); } catch (err) { return; }
+      items.forEach(function (it) { it.end = Date.now() + it.left * 1000; });
+      render();
+    });
+    es.onerror = function () {
+      if (es && es.readyState === 2) { over = true; es = null; items = []; render(); } // 登录已失效，或者是临时登录
+    };
+  }
+  function close() { if (es) { es.close(); es = null; } }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) close(); else open(); });
+  window.addEventListener('pagehide', close);
+  window.addEventListener('pageshow', open);
+  open();
+})();

@@ -114,6 +114,13 @@ func (s *Store) LookupSession(token string, ttl time.Duration, ip string) (Sessi
 	return ss, nil
 }
 
+// SessionValid 判断会话是否还有效。不算作一次活动，不会延长有效期。
+func (s *Store) SessionValid(id string) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE id = ? AND expires > ?`, id, time.Now().Unix()).Scan(&n)
+	return err == nil && n > 0
+}
+
 // Sessions 返回所有有效会话，最近活动的排在前面。
 func (s *Store) Sessions() ([]Session, error) {
 	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions WHERE expires > ? ORDER BY last_seen DESC`, time.Now().Unix())
